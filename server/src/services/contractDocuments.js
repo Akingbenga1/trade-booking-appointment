@@ -4,9 +4,14 @@ import crypto from 'crypto';
 import { CleaningRequest } from '../models/CleaningRequest.js';
 import { CleaningAgency } from '../models/CleaningAgency.js';
 import { Business } from '../models/Business.js';
+import { BusinessMembership } from '../models/BusinessMembership.js';
+import { User } from '../models/User.js';
 import { JobDocument } from '../models/JobDocument.js';
+import { config } from '../config.js';
 import { isBusinessMember, listBusinessesForUser } from './businessService.js';
 import { isAgencyMember, isAgencyOwnerOrAdmin, listAgenciesForUser } from './agencyService.js';
+import { notifyMany } from './notify.js';
+import { enqueueEmail } from './emailQueue.js';
 
 const DIR = path.join(process.cwd(), 'data', 'contracts');
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -21,6 +26,47 @@ function httpError(message, status) {
   const err = new Error(message);
   err.status = status;
   return err;
+}
+
+function escapeEmailHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+async function tellBusinessAboutSignedDocument(request, label) {
+  const memberships = await BusinessMembership.find({ businessId: request.businessId }).select('userId');
+  const userIds = memberships.map((row) => row.userId);
+  if (!userIds.length) return;
+  const agency = await CleaningAgency.findById(request.assignedAgencyId).select('name');
+  const agencyName = agency?.name || 'The agency';
+  const jobName = String(request.serviceDetails || 'your job');
+  const title = 'Signed contract received';
+  const body = `${agencyName} sent "${label}" for ${jobName}.`;
+  await notifyMany(userIds, {
+    type: 'contract_signed',
+    title,
+    body,
+    requestId: request._id,
+  });
+  const people = await User.find({ _id: { $in: userIds } }).select('name email');
+  const link = `${config.clientOrigin}/client/contracts#${request._id}`;
+  for (const person of people) {
+    if (!person.email) continue;
+    enqueueEmail({
+      to: person.email,
+      subject: 'A signed contract was sent for your job',
+      text: `Hi ${person.name},\n\n${body}\n\nOpen contracts: ${link}\n`,
+      html: `<p>Hi ${escapeEmailHtml(person.name)},</p><p>${escapeEmailHtml(body)}</p><p><a href="${link}">Open contracts</a></p>`,
+      meta: {
+        kind: 'contract_signed',
+        userId: String(person._id),
+        requestId: String(request._id),
+      },
+    });
+  }
 }
 
 function publicDocument(doc) {
@@ -107,6 +153,13 @@ export async function saveJobDocument(user, requestId, { kind, label, buffer, or
       size: buffer.length,
       storedName,
     });
+    if (fileKind === 'signed') {
+      try {
+        await tellBusinessAboutSignedDocument(request, name);
+      } catch (err) {
+        console.error('[email] signed contract notify failed:', err.message);
+      }
+    }
     return publicDocument(doc);
   } catch (err) {
     await fs.unlink(path.join(DIR, storedName)).catch(() => {});

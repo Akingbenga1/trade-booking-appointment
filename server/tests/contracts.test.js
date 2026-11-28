@@ -11,6 +11,8 @@ import { CleaningAgency } from '../src/models/CleaningAgency.js';
 import { AgencyMembership } from '../src/models/AgencyMembership.js';
 import { CleaningRequest } from '../src/models/CleaningRequest.js';
 import { JobDocument } from '../src/models/JobDocument.js';
+import { Notification } from '../src/models/Notification.js';
+import { _takeRecordedEmails } from '../src/services/emailQueue.js';
 import {
   listContractJobs,
   listJobDocuments,
@@ -179,6 +181,19 @@ describe('job contract documents', () => {
       /Forbidden/
     );
 
+    const bizAdmin = await User.create({
+      name: 'Biz Admin',
+      email: 'contracts-biz-admin@test.com',
+      passwordHash: await bcrypt.hash('password123', 8),
+      role: 'business',
+    });
+    await BusinessMembership.create({
+      businessId: request.businessId,
+      userId: bizAdmin._id,
+      memberRole: 'admin',
+    });
+    _takeRecordedEmails();
+
     const signed = await saveJobDocument(agency, request._id, {
       kind: 'signed',
       label: 'Signed service agreement',
@@ -187,6 +202,17 @@ describe('job contract documents', () => {
       mimeType: 'application/pdf',
     });
     assert.equal(signed.kind, 'signed');
+
+    const notes = await Notification.find({ type: 'contract_signed', requestId: request._id });
+    assert.equal(notes.length, 2);
+    assert.equal(notes[0].title, 'Signed contract received');
+    assert.match(notes[0].body, /Near Agency sent "Signed service agreement" for Lobby clean/);
+    const mail = _takeRecordedEmails().filter((row) => row.meta?.kind === 'contract_signed');
+    assert.deepEqual(
+      mail.map((row) => row.to).sort(),
+      ['contracts-biz-admin@test.com', 'contracts-biz@test.com']
+    );
+    assert.equal(mail.some((row) => row.to === owner.email), false);
 
     const pack = await listJobDocuments(biz, request._id);
     assert.equal(pack.canUploadContract, true);
