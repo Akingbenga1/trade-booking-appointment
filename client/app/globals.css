@@ -153,6 +153,12 @@ a { color: var(--accent); }
   padding-top: 10px;
 }
 
+.contract-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line, #e6e1d8);
+}
+
 .requests-panel > h2 {
   margin: 0 0 8px;
 }

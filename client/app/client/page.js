@@ -14,6 +14,9 @@ import LocationPicker from '../../components/LocationPicker';
 import { MINIMUM_WAGE_PER_HOUR, formatGbp, formatPaySummary } from '../../lib/jobPay';
 import { describeJob, previewBusinessJob } from '../../lib/jobHours';
 import { hasPlacePin } from '../../lib/place';
+import ContractDocuments from '../../components/ContractDocuments';
+
+const CONTRACT_STATUSES = new Set(['assigned', 'en_route', 'on_site', 'in_progress', 'completed']);
 
 const DEFAULT_PLACE = {
   address: '',
@@ -474,6 +477,12 @@ export default function ClientPage() {
                   <div className="muted">
                     Assigned cleaner: {r.assignedCleanerId.name || r.assignedCleanerId}
                   </div>
+                ) : null}
+                {user.role === 'business' &&
+                r.businessId &&
+                r.assignedAgencyId &&
+                CONTRACT_STATUSES.has(r.status) ? (
+                  <ContractDocuments requestId={r._id} />
                 ) : null}
                 {r.assignedAgencyId ? (
                   <div className="muted">
