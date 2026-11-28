@@ -12,6 +12,7 @@ import { AgencyMembership } from '../models/AgencyMembership.js';
 import { config } from '../config.js';
 import { distanceKm } from './geo.js';
 import { notify, notifyMany } from './notify.js';
+import { enqueueEmail } from './emailQueue.js';
 import { isBusinessMember } from './businessService.js';
 import {
   getAgencyMemberUserIds,
@@ -186,6 +187,38 @@ async function notifyAgencyOwners(agencyIds, payload) {
     userIds.push(...ids);
   }
   if (userIds.length) await notifyMany(userIds, payload);
+}
+
+function escapeEmailHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** Email agency owners when a business or client picks their agency. */
+async function emailAgencyOwnersSelected(agencyId, request) {
+  const ownerIds = await getAgencyMemberUserIds(agencyId, ['owner']);
+  if (!ownerIds.length) return;
+  const owners = await User.find({ _id: { $in: ownerIds } }).select('name email');
+  const jobName = String(request.serviceDetails || 'a cleaning job');
+  const link = `${config.clientOrigin}/agency/offers`;
+  for (const owner of owners) {
+    if (!owner.email) continue;
+    enqueueEmail({
+      to: owner.email,
+      subject: 'Your agency was selected for a job',
+      text: `Hi ${owner.name},\n\nA client selected your agency for "${jobName}". Accept the job to lock it, then assign staff.\n\nOpen offers: ${link}\n`,
+      html: `<p>Hi ${escapeEmailHtml(owner.name)},</p><p>A client selected your agency for "${escapeEmailHtml(jobName)}". Accept the job to lock it, then assign staff.</p><p><a href="${link}">Open offers</a></p>`,
+      meta: {
+        kind: 'agency_selected',
+        userId: String(owner._id),
+        requestId: String(request._id),
+        agencyId: String(agencyId),
+      },
+    });
+  }
 }
 
 export async function hydrateRequest(
@@ -616,6 +649,12 @@ export async function pickAgencyForRequest(requestId, agencyId, actor) {
     body: 'The client selected your agency. Accept to lock the job, then assign staff.',
     requestId,
   });
+
+  try {
+    await emailAgencyOwnersSelected(agencyId, request);
+  } catch (err) {
+    console.error('[email] agency selected notify failed:', err.message);
+  }
 
   return hydrateRequest(request);
 }
