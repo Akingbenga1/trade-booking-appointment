@@ -1,0 +1,208 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs/promises';
+import bcrypt from 'bcryptjs';
+import { connectDb, disconnectDb } from '../src/db.js';
+import { config } from '../src/config.js';
+import { User } from '../src/models/User.js';
+import { Business } from '../src/models/Business.js';
+import { BusinessMembership } from '../src/models/BusinessMembership.js';
+import { CleaningAgency } from '../src/models/CleaningAgency.js';
+import { AgencyMembership } from '../src/models/AgencyMembership.js';
+import { CleaningRequest } from '../src/models/CleaningRequest.js';
+import { JobDocument } from '../src/models/JobDocument.js';
+import {
+  listContractJobs,
+  listJobDocuments,
+  readJobDocumentFile,
+  saveJobDocument,
+} from '../src/services/contractDocuments.js';
+
+describe('job contract documents', () => {
+  let businessUser;
+  let owner;
+  let staff;
+  let otherOwner;
+  let request;
+  let openRequest;
+
+  before(async () => {
+    process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/trade_booking_test_contracts';
+    delete process.env.MEMORY_MONGO;
+    config.mongoUri = process.env.MONGO_URI;
+    await connectDb();
+    await Promise.all([
+      User.deleteMany({}),
+      Business.deleteMany({}),
+      BusinessMembership.deleteMany({}),
+      CleaningAgency.deleteMany({}),
+      AgencyMembership.deleteMany({}),
+      CleaningRequest.deleteMany({}),
+      JobDocument.deleteMany({}),
+    ]);
+
+    const passwordHash = await bcrypt.hash('password123', 8);
+    businessUser = await User.create({
+      name: 'Biz Owner',
+      email: 'contracts-biz@test.com',
+      passwordHash,
+      role: 'business',
+    });
+    owner = await User.create({
+      name: 'Agency Owner',
+      email: 'contracts-owner@test.com',
+      passwordHash,
+      role: 'cleaning_agency',
+    });
+    staff = await User.create({
+      name: 'Staff',
+      email: 'contracts-staff@test.com',
+      passwordHash,
+      role: 'agency_staff',
+    });
+    otherOwner = await User.create({
+      name: 'Other Agency',
+      email: 'contracts-other@test.com',
+      passwordHash,
+      role: 'cleaning_agency',
+    });
+    const business = await Business.create({
+      name: 'Contract Ltd',
+      phone: '+440200000111',
+      address: '1 High Street',
+      latitude: 51.5,
+      longitude: -0.12,
+      createdBy: businessUser._id,
+    });
+    await BusinessMembership.create({
+      businessId: business._id,
+      userId: businessUser._id,
+      memberRole: 'owner',
+    });
+    const agency = await CleaningAgency.create({
+      name: 'Near Agency',
+      phone: '+440200000301',
+      address: '2 High Street',
+      latitude: 51.5,
+      longitude: -0.12,
+      createdBy: owner._id,
+    });
+    const other = await CleaningAgency.create({
+      name: 'Other Agency',
+      phone: '+440200000302',
+      address: 'Far Away',
+      latitude: 53.5,
+      longitude: -2.2,
+      createdBy: otherOwner._id,
+    });
+    await AgencyMembership.create({ agencyId: agency._id, userId: owner._id, memberRole: 'owner' });
+    await AgencyMembership.create({ agencyId: agency._id, userId: staff._id, memberRole: 'staff' });
+    await AgencyMembership.create({ agencyId: other._id, userId: otherOwner._id, memberRole: 'owner' });
+
+    const start = new Date(Date.now() + 86400000);
+    request = await CleaningRequest.create({
+      clientId: businessUser._id,
+      businessId: business._id,
+      serviceDetails: 'Lobby clean',
+      scheduleStart: start,
+      scheduleEnd: new Date(start.getTime() + 4 * 3600000),
+      address: business.address,
+      latitude: business.latitude,
+      longitude: business.longitude,
+      status: 'assigned',
+      assignedAgencyId: agency._id,
+    });
+    openRequest = await CleaningRequest.create({
+      clientId: businessUser._id,
+      businessId: business._id,
+      serviceDetails: 'Still open',
+      scheduleStart: start,
+      scheduleEnd: new Date(start.getTime() + 4 * 3600000),
+      address: business.address,
+      latitude: business.latitude,
+      longitude: business.longitude,
+      status: 'open',
+    });
+  });
+
+  after(async () => {
+    const docs = await JobDocument.find({});
+    await Promise.all(
+      docs.map((doc) =>
+        fs.unlink(new URL(`../data/contracts/${doc.storedName}`, import.meta.url)).catch(() => {})
+      )
+    );
+    await disconnectDb();
+  });
+
+  it('lets the business upload a contract and the agency send a signed copy back', async () => {
+    const biz = { id: businessUser._id, role: 'business' };
+    const agency = { id: owner._id, role: 'cleaning_agency' };
+    const worker = { id: staff._id, role: 'agency_staff' };
+    const stranger = { id: otherOwner._id, role: 'cleaning_agency' };
+    const pdf = Buffer.from('%PDF-1.1 contract');
+
+    await assert.rejects(
+      () =>
+        saveJobDocument(biz, openRequest._id, {
+          kind: 'contract',
+          label: 'Too early',
+          buffer: pdf,
+          originalName: 'early.pdf',
+          mimeType: 'application/pdf',
+        }),
+      /after an agency accepts/
+    );
+
+    const contract = await saveJobDocument(biz, request._id, {
+      kind: 'contract',
+      label: 'Service agreement',
+      buffer: pdf,
+      originalName: 'agreement.pdf',
+      mimeType: 'application/pdf',
+    });
+    assert.equal(contract.kind, 'contract');
+
+    await assert.rejects(
+      () =>
+        saveJobDocument(worker, request._id, {
+          kind: 'signed',
+          label: 'Signed by staff',
+          buffer: pdf,
+          originalName: 'signed.pdf',
+          mimeType: 'application/pdf',
+        }),
+      /owner or admin/
+    );
+    await assert.rejects(
+      () => listJobDocuments(stranger, request._id),
+      /Forbidden/
+    );
+
+    const signed = await saveJobDocument(agency, request._id, {
+      kind: 'signed',
+      label: 'Signed service agreement',
+      buffer: Buffer.from('%PDF-1.1 signed'),
+      originalName: 'signed.pdf',
+      mimeType: 'application/pdf',
+    });
+    assert.equal(signed.kind, 'signed');
+
+    const pack = await listJobDocuments(biz, request._id);
+    assert.equal(pack.canUploadContract, true);
+    assert.equal(pack.canUploadSigned, false);
+    assert.deepEqual(
+      pack.documents.map((row) => row.kind),
+      ['signed', 'contract']
+    );
+
+    const file = await readJobDocumentFile(worker, request._id, contract.id);
+    const bytes = await fs.readFile(file.filePath);
+    assert.equal(bytes.toString(), '%PDF-1.1 contract');
+
+    const jobs = await listContractJobs(agency);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].serviceDetails, 'Lobby clean');
+    assert.equal(jobs[0].businessName, 'Contract Ltd');
+  });
+});

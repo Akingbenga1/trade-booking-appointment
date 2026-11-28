@@ -198,8 +198,18 @@ export function TopBar({ title }) {
           </Link>
         ) : null}
         {user?.role === 'business' ? (
+          <Link href="/client/contracts" className="muted">
+            Contracts
+          </Link>
+        ) : null}
+        {user?.role === 'business' ? (
           <Link href="/client/payments" className="muted">
             Payments
+          </Link>
+        ) : null}
+        {user?.role === 'cleaning_agency' ? (
+          <Link href="/agency/contracts" className="muted">
+            Contracts
           </Link>
         ) : null}
         {user?.role === 'business' ? (

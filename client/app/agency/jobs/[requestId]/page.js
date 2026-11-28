@@ -7,6 +7,7 @@ import { api } from '../../../../lib/api';
 import { StatusBadge, TopBar, useRequireRole } from '../../../../components/ui';
 import { formatScheduleRange } from '../../../../components/DateTimeRangePicker';
 import { MINIMUM_WAGE_PER_HOUR } from '../../../../lib/jobPay';
+import ContractDocuments from '../../../../components/ContractDocuments';
 
 const SWAPPABLE = new Set(['assigned', 'en_route', 'on_site', 'in_progress']);
 
@@ -215,6 +216,9 @@ export default function SwapStaffPage() {
             </form>
           ) : null}
 
+          {job?.assignedAgencyId && job.businessId ? (
+            <ContractDocuments requestId={requestId} />
+          ) : null}
           {job && !SWAPPABLE.has(job.status) ? (
             <p className="muted">This job is finished, so staff can no longer be swapped.</p>
           ) : null}

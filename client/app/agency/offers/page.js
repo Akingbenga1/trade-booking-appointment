@@ -115,9 +115,12 @@ function OfferCard({ item, mode, busy, onInterest, onLock, onProgress, onAssign 
       {mode === 'job' ? (
         <div className="row">
           {(request.assignments || []).length === 0 ? (
-            <button type="button" onClick={() => onAssign(requestId)}>
-              Assign staff
-            </button>
+            <>
+              <button type="button" onClick={() => onAssign(requestId)}>
+                Assign staff
+              </button>
+              <Link href={`/agency/contracts#${requestId}`}>Contract documents</Link>
+            </>
           ) : (
             <>
               {next ? (
@@ -133,6 +136,7 @@ function OfferCard({ item, mode, busy, onInterest, onLock, onProgress, onAssign 
                 Assign staff
               </button>
               <Link href={`/agency/jobs/${requestId}`}>Swap staff</Link>
+              <Link href={`/agency/contracts#${requestId}`}>Contract documents</Link>
             </>
           )}
         </div>
