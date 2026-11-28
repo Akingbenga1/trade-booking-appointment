@@ -78,6 +78,7 @@ function publicDocument(doc) {
     mimeType: doc.mimeType,
     size: doc.size,
     createdAt: doc.createdAt,
+    archivedAt: doc.archivedAt || null,
   };
 }
 

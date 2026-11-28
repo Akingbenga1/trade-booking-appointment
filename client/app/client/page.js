@@ -182,6 +182,16 @@ export default function ClientPage() {
     }
   }
 
+  async function withdrawJob(id) {
+    setError('');
+    try {
+      await api(`/api/requests/${id}/withdraw-agency`, { method: 'POST' });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function cancel(id) {
     setError('');
     try {
@@ -485,13 +495,20 @@ export default function ClientPage() {
                   <ContractDocuments requestId={r._id} />
                 ) : null}
                 {r.assignedAgencyId ? (
-                  <div className="muted">
-                    Agency: {r.assignedAgency?.name || r.assignedAgencyId?.name || r.assignedAgencyId}
-                    {r.assignedStaffIds?.length
-                      ? ` · Staff: ${r.assignedStaffIds
-                          .map((s) => s.name || s)
-                          .join(', ')}`
-                      : ''}
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
+                    <span className="muted">
+                      Agency: {r.assignedAgency?.name || r.assignedAgencyId?.name || r.assignedAgencyId}
+                      {r.assignedStaffIds?.length
+                        ? ` · Staff: ${r.assignedStaffIds
+                            .map((s) => s.name || s)
+                            .join(', ')}`
+                        : ''}
+                    </span>
+                    {r.status === 'assigned' ? (
+                      <button className="secondary" type="button" onClick={() => withdrawJob(r._id)}>
+                        Withdraw job
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
                 {r.status === 'open' ? (
@@ -565,52 +582,84 @@ export default function ClientPage() {
 function AgencyInterestPicker({ requestId, onPicked }) {
   const [interests, setInterests] = useState([]);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const loadInterests = useCallback(async () => {
+    const list = await api(`/api/requests/${requestId}/interests`);
+    setInterests(list);
+  }, [requestId]);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const list = await api(`/api/requests/${requestId}/interests`);
-        if (!cancelled) setInterests(list.filter((i) => i.status === 'interested'));
-      } catch {
-        if (!cancelled) setInterests([]);
-      }
-    })();
+    loadInterests().catch(() => {
+      if (!cancelled) setInterests([]);
+    });
     return () => {
       cancelled = true;
     };
-  }, [requestId]);
+  }, [loadInterests]);
 
   async function pick(agencyId) {
     setError('');
+    setBusy(true);
     try {
       await api(`/api/requests/${requestId}/pick-agency`, {
         method: 'POST',
         body: { agencyId },
       });
+      await loadInterests();
       await onPicked();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  if (!interests.length) return null;
+  async function withdraw() {
+    setError('');
+    setBusy(true);
+    try {
+      await api(`/api/requests/${requestId}/withdraw-agency`, { method: 'POST' });
+      await loadInterests();
+      await onPicked();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const choices = interests.filter((i) => i.status === 'interested');
+  const selected = interests.find((i) => i.status === 'selected');
+  if (!choices.length && !selected) return null;
 
   return (
     <div className="stack">
-      <div className="muted">Interested agencies — pick one:</div>
+      {choices.length ? <div className="muted">Interested agencies — pick one:</div> : null}
       {error ? <div className="error">{error}</div> : null}
-      <div className="row" style={{ flexWrap: 'wrap' }}>
-        {interests.map((i) => (
-          <button
-            key={String(i._id)}
-            type="button"
-            onClick={() => pick(i.agencyId?._id || i.agencyId)}
-          >
-            Pick {i.agencyId?.name || 'agency'}
+      {choices.length ? (
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {choices.map((i) => (
+            <button
+              key={String(i._id)}
+              type="button"
+              disabled={busy}
+              onClick={() => pick(i.agencyId?._id || i.agencyId)}
+            >
+              Pick {i.agencyId?.name || 'agency'}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {selected ? (
+        <div className="row">
+          <span>Selected: {selected.agencyId?.name || 'agency'}</span>
+          <button className="secondary" type="button" disabled={busy} onClick={withdraw}>
+            Withdraw job
           </button>
-        ))}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

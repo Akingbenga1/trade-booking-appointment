@@ -37,6 +37,7 @@ const jobDocumentSchema = new mongoose.Schema(
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
     storedName: { type: String, required: true },
+    archivedAt: { type: Date, default: null },
   },
   { timestamps: true, collection: 'job_documents' }
 );
