@@ -3,6 +3,8 @@ import { config } from '../config.js';
 
 /** @type {{ to: string, subject: string, text: string, html?: string, meta?: object }[]} */
 const queue = [];
+/** @type {{ to: string, subject: string, text: string, html?: string, meta?: object }[]} */
+const recorded = [];
 let processing = false;
 let transporter = null;
 let intervalStarted = false;
@@ -33,6 +35,13 @@ export function enqueueEmail(job) {
   const id = `mail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const entry = { ...job, meta: { ...(job.meta || {}), id, enqueuedAt: new Date().toISOString() } };
   queue.push(entry);
+  recorded.push({
+    to: entry.to,
+    subject: entry.subject,
+    text: entry.text,
+    html: entry.html,
+    meta: entry.meta,
+  });
   console.log(
     `[email] enqueued id=${id} to=${entry.to} subject="${entry.subject}" queueDepth=${queue.length}`
   );
@@ -113,4 +122,9 @@ async function sendEmail(job) {
 /** Test helper */
 export function _emailQueueDepth() {
   return queue.length;
+}
+
+/** Test helper: emails queued since the last take, including ones already sent or skipped. */
+export function _takeRecordedEmails() {
+  return recorded.splice(0, recorded.length);
 }

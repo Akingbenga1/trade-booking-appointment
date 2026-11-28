@@ -28,6 +28,7 @@ import {
 } from '../src/services/requestService.js';
 import bcrypt from 'bcryptjs';
 import { config } from '../src/config.js';
+import { _takeRecordedEmails } from '../src/services/emailQueue.js';
 
 const hub = { lat: 51.5074, lng: -0.1278 };
 
@@ -131,10 +132,26 @@ describe('cleaning agency booking', () => {
     assert.equal(agencyOffer.status, 'pending');
 
     await expressAgencyInterest(req._id, agency._id, owner._id);
+    const admin = await makeUser({
+      name: 'Agency Admin',
+      email: 'ag-admin@test.com',
+      role: 'cleaning_agency',
+    });
+    await AgencyMembership.create({
+      agencyId: agency._id,
+      userId: admin._id,
+      memberRole: 'admin',
+    });
+    _takeRecordedEmails();
     await pickAgencyForRequest(req._id, agency._id, {
       id: client._id.toString(),
       role: 'client',
     });
+    const selectedMail = _takeRecordedEmails().filter((row) => row.meta?.kind === 'agency_selected');
+    assert.equal(selectedMail.length, 1);
+    assert.equal(selectedMail[0].to, owner.email);
+    assert.match(selectedMail[0].subject, /selected for a job/i);
+    assert.match(selectedMail[0].text, /Agency job/);
     const locked = await agencyAcceptRequest(req._id, agency._id, owner._id);
     assert.equal(locked.status, 'assigned');
     assert.equal(String(locked.assignedAgencyId), String(agency._id));
