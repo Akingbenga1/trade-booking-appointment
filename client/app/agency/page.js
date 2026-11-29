@@ -9,6 +9,60 @@ import { formatScheduleRange } from '../../components/DateTimeRangePicker';
 import JobMap from '../../components/JobMap';
 import { MINIMUM_WAGE_PER_HOUR, formatPaySummary } from '../../lib/jobPay';
 
+function contractValue(low, high) {
+  const amounts = [low, high].filter((amount) => Number(amount) > 0);
+  if (!amounts.length) return '';
+  const money = (amount) =>
+    `£${Number(amount).toLocaleString('en-GB', { maximumFractionDigits: 0 })}`;
+  if (amounts.length === 1) return money(amounts[0]);
+  if (amounts[0] === amounts[1]) return money(amounts[0]);
+  return `${money(amounts[0])} – ${money(amounts[1])}`;
+}
+
+function PublicContractList({ pack }) {
+  const notices = pack?.notices || [];
+  return (
+    <div className="card stack" style={{ marginBottom: 16 }}>
+      <h2 style={{ margin: 0 }}>Public cleaning contracts</h2>
+      <p className="muted">
+        Open bids from Contracts Finder. Apply on the official notice. This list refreshes once a day
+        and is the same for every agency.
+      </p>
+      {pack?.syncedAt ? (
+        <p className="muted">Last checked {new Date(pack.syncedAt).toLocaleString()}</p>
+      ) : (
+        <p className="muted">Not checked yet.</p>
+      )}
+      {notices.length === 0 ? <p className="muted">No open public cleaning contracts right now.</p> : null}
+      <div className="list">
+        {notices.map((notice) => (
+          <div className="item stack" key={notice.id}>
+            <div className="row">
+              <strong>{notice.title}</strong>
+              {notice.isNew ? <span className="badge">New</span> : null}
+            </div>
+            {notice.buyer ? <div>{notice.buyer}</div> : null}
+            <div className="muted">
+              {notice.deadlineAt
+                ? `Reply by ${new Date(notice.deadlineAt).toLocaleString()}`
+                : 'No reply deadline listed'}
+              {contractValue(notice.valueLow, notice.valueHigh)
+                ? ` · ${contractValue(notice.valueLow, notice.valueHigh)}`
+                : ''}
+              {notice.region || notice.postcode
+                ? ` · ${[notice.region, notice.postcode].filter(Boolean).join(' ')}`
+                : ''}
+            </div>
+            <a href={notice.sourceUrl} target="_blank" rel="noopener noreferrer">
+              View notice
+            </a>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const NEXT_STEP = {
   assigned: 'en_route',
   en_route: 'on_site',
@@ -26,6 +80,7 @@ export default function AgencyPage() {
   const [staff, setStaff] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [publicContracts, setPublicContracts] = useState(null);
   const [staffForm, setStaffForm] = useState({
     name: '',
     email: '',
@@ -43,7 +98,11 @@ export default function AgencyPage() {
   }, [user, router]);
 
   const load = useCallback(async () => {
-    const list = await api('/api/agencies/mine');
+    const [list, contractPack] = await Promise.all([
+      api('/api/agencies/mine'),
+      api('/api/public-contracts').catch(() => null),
+    ]);
+    if (contractPack) setPublicContracts(contractPack);
     setAgencies(list);
     const id = agencyId || (list[0]?._id ? String(list[0]._id) : '');
     if (!agencyId && id) setAgencyId(id);
@@ -170,6 +229,8 @@ export default function AgencyPage() {
           </label>
         </div>
       ) : null}
+
+      <PublicContractList pack={publicContracts} />
 
       <div className="grid grid-2">
         <div className="card stack">
