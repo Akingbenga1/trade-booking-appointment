@@ -27,7 +27,8 @@ export default function ContractDocuments({ requestId }) {
 
   const documents = pack?.documents || [];
   const contracts = documents.filter((row) => row.kind === 'contract');
-  const signed = documents.filter((row) => row.kind === 'signed');
+  const signed = documents.filter((row) => row.kind === 'signed' && !row.archivedAt);
+  const archived = documents.filter((row) => row.kind === 'signed' && row.archivedAt);
   const uploadKind = pack?.canUploadContract ? 'contract' : pack?.canUploadSigned ? 'signed' : '';
 
   async function download(row) {
@@ -86,6 +87,14 @@ export default function ContractDocuments({ requestId }) {
         rows={signed}
         onDownload={download}
       />
+      {archived.length ? (
+        <DocumentList
+          title="Archived signed documents"
+          empty=""
+          rows={archived}
+          onDownload={download}
+        />
+      ) : null}
       {uploadKind ? (
         <form className="stack" onSubmit={onSubmit}>
           <strong>{uploadKind === 'signed' ? 'Send a signed document' : 'Add a document'}</strong>

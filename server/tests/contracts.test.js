@@ -10,9 +10,19 @@ import { BusinessMembership } from '../src/models/BusinessMembership.js';
 import { CleaningAgency } from '../src/models/CleaningAgency.js';
 import { AgencyMembership } from '../src/models/AgencyMembership.js';
 import { CleaningRequest } from '../src/models/CleaningRequest.js';
+import { AgencyJobInterest } from '../src/models/AgencyJobInterest.js';
+import { RequestOffer } from '../src/models/RequestOffer.js';
+import { JobAssignment } from '../src/models/JobAssignment.js';
+import { StaffJobPay } from '../src/models/StaffJobPay.js';
 import { JobDocument } from '../src/models/JobDocument.js';
 import { Notification } from '../src/models/Notification.js';
 import { _takeRecordedEmails } from '../src/services/emailQueue.js';
+import {
+  agencyAcceptRequest,
+  expressAgencyInterest,
+  pickAgencyForRequest,
+  withdrawAgencyPick,
+} from '../src/services/requestService.js';
 import {
   listContractJobs,
   listJobDocuments,
@@ -230,5 +240,165 @@ describe('job contract documents', () => {
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].serviceDetails, 'Lobby clean');
     assert.equal(jobs[0].businessName, 'Contract Ltd');
+  });
+
+  it('withdraws the picked agency, keeps business files, and archives signed files', async () => {
+    const near = await CleaningAgency.findOne({ name: 'Near Agency' });
+    const other = await CleaningAgency.findOne({ name: 'Other Agency' });
+    const business = await Business.findOne({ name: 'Contract Ltd' });
+    const start = new Date(Date.now() + 86400000);
+    const job = await CleaningRequest.create({
+      clientId: businessUser._id,
+      businessId: business._id,
+      serviceDetails: 'Window clean',
+      scheduleStart: start,
+      scheduleEnd: new Date(start.getTime() + 4 * 3600000),
+      address: '1 High Street',
+      latitude: 51.5,
+      longitude: -0.12,
+      status: 'open',
+    });
+    const expiresAt = new Date(Date.now() + 86400000);
+    await RequestOffer.create({
+      requestId: job._id,
+      kind: 'agency',
+      agencyId: near._id,
+      distanceKm: 1,
+      status: 'pending',
+      expiresAt,
+    });
+    await RequestOffer.create({
+      requestId: job._id,
+      kind: 'agency',
+      agencyId: other._id,
+      distanceKm: 2,
+      status: 'pending',
+      expiresAt,
+    });
+    await RequestOffer.create({
+      requestId: job._id,
+      kind: 'cleaner',
+      cleanerId: staff._id,
+      distanceKm: 1,
+      status: 'pending',
+      expiresAt,
+    });
+
+    const biz = { id: businessUser._id.toString(), role: 'business' };
+    await expressAgencyInterest(job._id, near._id, owner._id.toString());
+    await expressAgencyInterest(job._id, other._id, otherOwner._id.toString());
+    await pickAgencyForRequest(job._id, near._id, biz);
+
+    _takeRecordedEmails();
+    const reopened = await withdrawAgencyPick(job._id, biz);
+    assert.equal(reopened.status, 'open');
+    assert.equal(reopened.selectedAgencyId, null);
+    const restored = await AgencyJobInterest.find({ requestId: job._id });
+    assert.equal(restored.length, 2);
+    assert.ok(restored.every((row) => row.status === 'interested'));
+    const earlyMail = _takeRecordedEmails().filter((row) => row.meta?.kind === 'agency_pick_withdrawn');
+    assert.equal(earlyMail.length, 1);
+    assert.equal(earlyMail[0].to, owner.email);
+
+    await pickAgencyForRequest(job._id, near._id, biz);
+    await agencyAcceptRequest(job._id, near._id, owner._id.toString());
+    const contract = await saveJobDocument(biz, job._id, {
+      kind: 'contract',
+      label: 'Service agreement',
+      buffer: Buffer.from('%PDF-1.1 contract'),
+      originalName: 'agreement.pdf',
+      mimeType: 'application/pdf',
+    });
+    await saveJobDocument(
+      { id: owner._id, role: 'cleaning_agency' },
+      job._id,
+      {
+        kind: 'signed',
+        label: 'Signed service agreement',
+        buffer: Buffer.from('%PDF-1.1 signed'),
+        originalName: 'signed.pdf',
+        mimeType: 'application/pdf',
+      }
+    );
+    const assignment = await JobAssignment.create({
+      requestId: job._id,
+      agencyId: near._id,
+      staffUserId: staff._id,
+      confirmStatus: 'confirmed',
+    });
+    await StaffJobPay.create({
+      requestId: job._id,
+      agencyId: near._id,
+      staffUserId: staff._id,
+      assignmentId: assignment._id,
+      payRatePerHour: 14,
+      minimumWagePerHour: 12.21,
+      durationHours: 2,
+      totalAmount: 28,
+    });
+
+    const withdrawn = await withdrawAgencyPick(job._id, biz);
+    assert.equal(withdrawn.status, 'open');
+    assert.equal(withdrawn.selectedAgencyId, null);
+    assert.equal(withdrawn.assignedAgencyId, null);
+
+    const contractDoc = await JobDocument.findById(contract.id);
+    assert.equal(contractDoc.archivedAt, null);
+    assert.equal(contractDoc.kind, 'contract');
+    const signedDoc = await JobDocument.findOne({ requestId: job._id, kind: 'signed' });
+    assert.ok(signedDoc.archivedAt);
+    const contractBytes = await fs.readFile(
+      new URL(`../data/contracts/${contractDoc.storedName}`, import.meta.url)
+    );
+    assert.equal(contractBytes.toString(), '%PDF-1.1 contract');
+    const signedBytes = await fs.readFile(
+      new URL(`../data/contracts/${signedDoc.storedName}`, import.meta.url)
+    );
+    assert.equal(signedBytes.toString(), '%PDF-1.1 signed');
+
+    const keptAssignment = await JobAssignment.findById(assignment._id);
+    assert.equal(keptAssignment.confirmStatus, 'removed');
+    assert.equal(await StaffJobPay.findOne({ assignmentId: assignment._id }), null);
+    const offers = await RequestOffer.find({ requestId: job._id });
+    assert.ok(offers.filter((row) => row.kind === 'agency').every((row) => row.status === 'pending'));
+    assert.equal(offers.find((row) => row.kind === 'cleaner').status, 'closed');
+    assert.ok(await Notification.findOne({
+      requestId: job._id,
+      type: 'agency_pick_withdrawn',
+      userId: owner._id,
+    }));
+    assert.ok(await Notification.findOne({
+      requestId: job._id,
+      type: 'assignment_removed',
+      userId: staff._id,
+    }));
+
+    await pickAgencyForRequest(job._id, near._id, biz);
+    await agencyAcceptRequest(job._id, near._id, owner._id.toString());
+    const freshSigned = await saveJobDocument(
+      { id: owner._id, role: 'cleaning_agency' },
+      job._id,
+      {
+        kind: 'signed',
+        label: 'Second signed copy',
+        buffer: Buffer.from('%PDF-1.1 signed-2'),
+        originalName: 'signed-2.pdf',
+        mimeType: 'application/pdf',
+      }
+    );
+    await CleaningRequest.updateOne({ _id: job._id }, { $set: { status: 'en_route' } });
+    await assert.rejects(() => withdrawAgencyPick(job._id, biz), /work has started/);
+    assert.equal((await JobDocument.findById(freshSigned.id)).archivedAt, null);
+    assert.equal((await JobDocument.findById(contract.id)).archivedAt, null);
+
+    await CleaningRequest.updateOne({ _id: job._id }, { $set: { status: 'assigned' } });
+    const pack = await listJobDocuments(biz, job._id);
+    assert.equal(pack.documents.filter((row) => row.kind === 'contract' && !row.archivedAt).length, 1);
+    assert.equal(
+      pack.documents.filter((row) => row.kind === 'signed' && !row.archivedAt).length,
+      1
+    );
+    assert.equal(pack.documents.find((row) => row.kind === 'signed' && !row.archivedAt).label, 'Second signed copy');
+    assert.equal(pack.documents.filter((row) => row.kind === 'signed' && row.archivedAt).length, 1);
   });
 });

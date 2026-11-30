@@ -5,6 +5,7 @@ import { BusinessPayment } from '../models/BusinessPayment.js';
 import { Transaction } from '../models/Transaction.js';
 import { RequestOffer } from '../models/RequestOffer.js';
 import { AgencyJobInterest } from '../models/AgencyJobInterest.js';
+import { JobDocument } from '../models/JobDocument.js';
 import { JobAssignment } from '../models/JobAssignment.js';
 import { StaffJobPay } from '../models/StaffJobPay.js';
 import { CleaningAgency } from '../models/CleaningAgency.js';
@@ -657,6 +658,151 @@ export async function pickAgencyForRequest(requestId, agencyId, actor) {
   }
 
   return hydrateRequest(request);
+}
+
+/** Email agency owners when the client takes back the selection. */
+async function emailAgencyOwnersPickWithdrawn(agencyId, request) {
+  const ownerIds = await getAgencyMemberUserIds(agencyId, ['owner']);
+  if (!ownerIds.length) return;
+  const owners = await User.find({ _id: { $in: ownerIds } }).select('name email');
+  const jobName = String(request.serviceDetails || 'a cleaning job');
+  const link = `${config.clientOrigin}/agency/offers`;
+  for (const owner of owners) {
+    if (!owner.email) continue;
+    enqueueEmail({
+      to: owner.email,
+      subject: 'A client withdrew your selection for a job',
+      text: `Hi ${owner.name},\n\nThe client withdrew the selection of your agency for "${jobName}". The job is open again.\n\nOpen offers: ${link}\n`,
+      html: `<p>Hi ${escapeEmailHtml(owner.name)},</p><p>The client withdrew the selection of your agency for "${escapeEmailHtml(jobName)}". The job is open again.</p><p><a href="${link}">Open offers</a></p>`,
+      meta: {
+        kind: 'agency_pick_withdrawn',
+        userId: String(owner._id),
+        requestId: String(request._id),
+        agencyId: String(agencyId),
+      },
+    });
+  }
+}
+
+/**
+ * Take back the selected agency.
+ * Business contract files stay. Signed files from that agency are archived.
+ * Allowed while the job is still open, or accepted but not yet started.
+ */
+export async function withdrawAgencyPick(requestId, actor) {
+  const request = await CleaningRequest.findById(requestId);
+  if (!request) {
+    const err = new Error('Request not found');
+    err.status = 404;
+    throw err;
+  }
+  assertNotDeleted(request);
+  assertNotArchived(request);
+
+  const isPersonOwner = String(request.clientId) === String(actor.id);
+  const isBusinessOwner =
+    request.businessId && (await isBusinessMember(actor.id, request.businessId));
+  if (!isPersonOwner && !isBusinessOwner && actor.role !== 'admin') {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  if (!request.selectedAgencyId) {
+    const err = new Error('No agency is selected for this job');
+    err.status = 409;
+    throw err;
+  }
+  if (!['open', 'assigned'].includes(request.status)) {
+    const err = new Error('This job can no longer be withdrawn because work has started');
+    err.status = 409;
+    throw err;
+  }
+  if (request.assignedCleanerId) {
+    const err = new Error('A cleaner is already assigned to this job');
+    err.status = 409;
+    throw err;
+  }
+  if (
+    request.status === 'assigned' &&
+    String(request.assignedAgencyId || '') !== String(request.selectedAgencyId)
+  ) {
+    const err = new Error('This job is assigned to a different agency');
+    err.status = 409;
+    throw err;
+  }
+
+  const agencyId = request.selectedAgencyId;
+  const wasAssigned = request.status === 'assigned';
+  const claim = wasAssigned
+    ? { _id: requestId, status: 'assigned', selectedAgencyId: agencyId, assignedAgencyId: agencyId }
+    : { _id: requestId, status: 'open', selectedAgencyId: agencyId };
+  const next = wasAssigned
+    ? { status: 'open', selectedAgencyId: null, assignedAgencyId: null, assignedStaffIds: [] }
+    : { selectedAgencyId: null };
+  const claimed = await CleaningRequest.findOneAndUpdate(claim, { $set: next }, { new: true });
+  if (!claimed) {
+    const err = new Error('Job is no longer available');
+    err.status = 409;
+    throw err;
+  }
+
+  await JobDocument.updateMany(
+    { requestId, agencyId, kind: 'signed', archivedAt: null },
+    { $set: { archivedAt: new Date() } }
+  );
+  await AgencyJobInterest.updateMany(
+    { requestId, status: { $in: ['selected', 'rejected'] } },
+    { $set: { status: 'interested' }, $unset: { decidedAt: 1 } }
+  );
+
+  let removedStaffIds = [];
+  if (wasAssigned) {
+    const active = await JobAssignment.find({
+      requestId,
+      agencyId,
+      confirmStatus: { $in: ['pending', 'confirmed'] },
+    });
+    removedStaffIds = active.map((row) => row.staffUserId);
+    for (const row of active) {
+      row.confirmStatus = 'removed';
+      row.respondedAt = new Date();
+      await row.save();
+      await clearStaffPay(row._id);
+    }
+    await RequestOffer.updateMany(
+      { requestId, kind: 'agency', status: { $in: ['accepted', 'closed'] } },
+      { $set: { status: 'pending', respondedAt: null } }
+    );
+  }
+
+  await recordRequestEvent(
+    requestId,
+    claimed.status,
+    `${actor.role}:${actor.id}`,
+    'Company withdrew the selected agency'
+  );
+
+  await notifyAgencyOwners([agencyId], {
+    type: 'agency_pick_withdrawn',
+    title: 'Job selection withdrawn',
+    body: 'The client withdrew the selection of your agency. The job is open again.',
+    requestId,
+  });
+  if (removedStaffIds.length) {
+    await notifyMany(removedStaffIds, {
+      type: 'assignment_removed',
+      title: 'Removed from job',
+      body: 'The client withdrew this job from your agency.',
+      requestId,
+    });
+  }
+  try {
+    await emailAgencyOwnersPickWithdrawn(agencyId, claimed);
+  } catch (err) {
+    console.error('[email] agency pick withdrawn notify failed:', err.message);
+  }
+
+  return hydrateRequest(claimed);
 }
 
 /** Selected agency accepts and locks the job (then assigns staff). */
