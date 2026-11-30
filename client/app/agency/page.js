@@ -25,8 +25,9 @@ function PublicContractList({ pack }) {
     <div className="card stack" style={{ marginBottom: 16 }}>
       <h2 style={{ margin: 0 }}>Public cleaning contracts</h2>
       <p className="muted">
-        Open bids from Contracts Finder. Apply on the official notice. This list refreshes once a day
-        and is the same for every agency.
+        Open bids from Contracts Finder within {pack?.radiusMiles || 20} miles of your saved place
+        {pack?.agencyPostcode ? ` (${pack.agencyPostcode})` : ''}. Notices with no site are included.
+        Apply on the official notice. The search refreshes once a day.
       </p>
       {pack?.syncedAt ? (
         <p className="muted">Last checked {new Date(pack.syncedAt).toLocaleString()}</p>
@@ -48,6 +49,12 @@ function PublicContractList({ pack }) {
                 : 'No reply deadline listed'}
               {contractValue(notice.valueLow, notice.valueHigh)
                 ? ` · ${contractValue(notice.valueLow, notice.valueHigh)}`
+                : ''}
+              {notice.distanceMiles != null ? ` · ${notice.distanceMiles} miles away` : ''}
+              {notice.distanceMiles == null &&
+              !notice.postcode &&
+              (!notice.region || notice.region === 'Any region')
+                ? ' · No single site'
                 : ''}
               {notice.region || notice.postcode
                 ? ` · ${[notice.region, notice.postcode].filter(Boolean).join(' ')}`
@@ -98,14 +105,15 @@ export default function AgencyPage() {
   }, [user, router]);
 
   const load = useCallback(async () => {
-    const [list, contractPack] = await Promise.all([
-      api('/api/agencies/mine'),
-      api('/api/public-contracts').catch(() => null),
-    ]);
-    if (contractPack) setPublicContracts(contractPack);
+    const list = await api('/api/agencies/mine');
     setAgencies(list);
     const id = agencyId || (list[0]?._id ? String(list[0]._id) : '');
     if (!agencyId && id) setAgencyId(id);
+    const contractPath = id
+      ? `/api/public-contracts?agencyId=${encodeURIComponent(id)}`
+      : '/api/public-contracts';
+    const contractPack = await api(contractPath).catch(() => null);
+    if (contractPack) setPublicContracts(contractPack);
     if (!id) return;
     const [offerList, jobList, staffList] = await Promise.all([
       api(`/api/agencies/${id}/offers`),

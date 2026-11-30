@@ -19,6 +19,8 @@ const publicContractNoticeSchema = new mongoose.Schema(
     valueHigh: { type: Number },
     postcode: { type: String, default: '' },
     region: { type: String, default: '' },
+    latitude: { type: Number },
+    longitude: { type: Number },
     sourceUrl: { type: String, required: true },
     firstSeenAt: { type: Date, required: true },
     lastSeenAt: { type: Date, required: true },

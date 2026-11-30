@@ -2,14 +2,19 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connectDb, disconnectDb } from '../src/db.js';
 import { config } from '../src/config.js';
+import mongoose from 'mongoose';
 import { PublicContractNotice } from '../src/models/PublicContractNotice.js';
 import { SyncState } from '../src/models/SyncState.js';
+import { CleaningAgency } from '../src/models/CleaningAgency.js';
 import {
+  ensureAgencyPostcode,
+  extractUkPostcode,
   isCleaningNotice,
   isSyncDue,
   listOpenPublicContracts,
   syncPublicContracts,
 } from '../src/services/contractsFinder.js';
+import { runSyncTick, startPublicContractSync } from '../src/services/publicContractSync.js';
 
 function notice(id, title, cpv, extra = {}) {
   return {
@@ -151,5 +156,185 @@ describe('public cleaning contracts', () => {
     const after = await SyncState.findOne({ key: 'contracts-finder' });
     assert.equal(after.lastSuccessAt.getTime(), before.lastSuccessAt.getTime());
     assert.equal(await PublicContractNotice.countDocuments({ externalId: 'clean-2' }), 1);
+  });
+
+  it('reads a UK postcode from an address, or looks one up from the pin', async () => {
+    assert.equal(extractUkPostcode('10 Agency Road, London SW1A 1AA'), 'SW1A 1AA');
+    const ownerId = new mongoose.Types.ObjectId();
+    const fromAddress = await CleaningAgency.create({
+      name: 'Address Agency',
+      phone: '07000000001',
+      address: '1 High Street, Birmingham B4 7PS',
+      latitude: 52.48,
+      longitude: -1.89,
+      createdBy: ownerId,
+    });
+    assert.equal(await ensureAgencyPostcode(fromAddress, async () => {
+      throw new Error('should not call the network');
+    }), 'B4 7PS');
+
+    const fromPin = await CleaningAgency.create({
+      name: 'Pin Agency',
+      phone: '07000000002',
+      address: 'Pinned place with no postcode',
+      latitude: 51.51,
+      longitude: -0.12,
+      createdBy: ownerId,
+    });
+    const postcode = await ensureAgencyPostcode(fromPin, async () => ({
+      ok: true,
+      json: async () => ({ result: [{ postcode: 'EC1A 1BB' }] }),
+    }));
+    assert.equal(postcode, 'EC1A 1BB');
+    const saved = await CleaningAgency.findById(fromPin._id);
+    assert.equal(saved.postcode, 'EC1A 1BB');
+  });
+
+  it('keeps notices within 20 miles, and notices that have no site', async () => {
+    await PublicContractNotice.deleteMany({});
+    const seenAt = new Date('2026-11-01T00:00:00Z');
+    await PublicContractNotice.create([
+      {
+        externalId: 'near',
+        title: 'Near clean',
+        status: 'Open',
+        postcode: 'B4 7PS',
+        latitude: 52.5,
+        longitude: -1.9,
+        deadlineAt: new Date('2026-12-20T10:00:00Z'),
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/near',
+      },
+      {
+        externalId: 'far',
+        title: 'Far clean',
+        status: 'Open',
+        postcode: 'M33 5BP',
+        latitude: 53.42,
+        longitude: -2.32,
+        deadlineAt: new Date('2026-12-20T10:00:00Z'),
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/far',
+      },
+      {
+        externalId: 'none',
+        title: 'No site',
+        status: 'Open',
+        region: 'Any region',
+        deadlineAt: new Date('2026-12-20T10:00:00Z'),
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/none',
+      },
+      {
+        externalId: 'needs-point',
+        title: 'Postcode only',
+        status: 'Open',
+        postcode: 'B1 1AA',
+        deadlineAt: new Date('2026-12-20T10:00:00Z'),
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/needs-point',
+      },
+    ]);
+    const pack = await listOpenPublicContracts(new Date('2026-11-29T12:00:00Z'), {
+      latitude: 52.48,
+      longitude: -1.89,
+      postcode: 'B4 7PS',
+    }, {
+      fetchImpl: async (url, options) => {
+        assert.equal(options.method, 'POST');
+        assert.equal(url, 'https://api.postcodes.io/postcodes');
+        return {
+          ok: true,
+          json: async () => ({
+            result: [{ query: 'B1 1AA', result: { latitude: 52.48, longitude: -1.89 } }],
+          }),
+        };
+      },
+    });
+    const ids = pack.notices.map((row) => row.id).sort();
+    assert.deepEqual(ids, ['near', 'needs-point', 'none']);
+    const near = pack.notices.find((row) => row.id === 'near');
+    assert.ok(near.distanceMiles <= 20);
+    assert.equal(pack.notices.find((row) => row.id === 'none').distanceMiles, null);
+    const saved = await PublicContractNotice.findOne({ externalId: 'needs-point' });
+    assert.equal(saved.latitude, 52.48);
+  });
+
+  it('runs the morning search once, skips a second pass, and records a failure', async () => {
+    const calls = [];
+    let pending = null;
+    const hanging = new Promise((resolve) => {
+      pending = resolve;
+    });
+    const scheduled = [];
+    startPublicContractSync({
+      scheduleTimeout: (fn, ms) => {
+        scheduled.push(['timeout', ms, fn]);
+        return 1;
+      },
+      scheduleInterval: (fn, ms) => {
+        scheduled.push(['interval', ms, fn]);
+        return 2;
+      },
+    });
+    assert.deepEqual(
+      scheduled.map(([kind, ms]) => [kind, ms]),
+      [['timeout', 15_000], ['interval', 15 * 60 * 1000]]
+    );
+
+    await SyncState.deleteMany({});
+    const morning = new Date('2026-01-15T07:00:00Z');
+    const first = await runSyncTick({
+      now: morning,
+      fetchImpl: async (url, options) => {
+        calls.push(JSON.parse(options.body));
+        return {
+          ok: true,
+          json: async () => ({
+            hitCount: 1,
+            noticeList: [notice('cron-1', 'Cron clean', '90911200', { coordinates: '52.48,-1.89' })],
+          }),
+        };
+      },
+    });
+    assert.equal(first.skipped, undefined);
+    assert.equal(first.kept, 1);
+    assert.equal(calls[0].searchCriteria.postcode, undefined);
+    const stored = await PublicContractNotice.findOne({ externalId: 'cron-1' });
+    assert.equal(stored.latitude, 52.48);
+    assert.equal(stored.longitude, -1.89);
+
+    const second = await runSyncTick({
+      now: new Date('2026-01-15T09:00:00Z'),
+      fetchImpl: async () => {
+        throw new Error('second pass must not search');
+      },
+    });
+    assert.equal(second.skipped, true);
+
+    await SyncState.deleteMany({});
+    const failed = await runSyncTick({
+      now: morning,
+      fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+    });
+    assert.equal(failed.failed, true);
+    const state = await SyncState.findOne({ key: 'contracts-finder' });
+    assert.equal(state.lastSuccessAt ?? null, null);
+    assert.match(state.lastError, /503/);
+
+    const slow = runSyncTick({
+      now: morning,
+      fetchImpl: () => hanging,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const busy = await runSyncTick({ now: morning, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
+    assert.deepEqual(busy, { skipped: true, reason: 'busy' });
+    pending({ ok: true, json: async () => ({ hitCount: 0, noticeList: [] }) });
+    await slow;
+    assert.equal(calls.length, 1);
   });
 });
