@@ -2,12 +2,26 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { listAgenciesForUser } from '../services/agencyService.js';
 import {
-  ensureAgencyPostcode,
+  agencyPlaceForList,
   listOpenPublicContracts,
+  publicContractRevision,
   syncPublicContracts,
 } from '../services/contractsFinder.js';
 
 const router = Router();
+
+router.get(
+  '/revision',
+  requireAuth,
+  requireRole('cleaning_agency', 'admin'),
+  async (req, res) => {
+    try {
+      res.json(await publicContractRevision());
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  }
+);
 
 router.get(
   '/',
@@ -32,14 +46,7 @@ router.get(
           notices: [],
         });
       }
-      if (agency) await ensureAgencyPostcode(agency);
-      const place = agency
-        ? {
-            latitude: agency.latitude,
-            longitude: agency.longitude,
-            postcode: agency.postcode || '',
-          }
-        : null;
+      const place = agency ? await agencyPlaceForList(agency) : null;
       res.json(await listOpenPublicContracts(new Date(), place));
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message });

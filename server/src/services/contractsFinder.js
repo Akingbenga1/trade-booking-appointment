@@ -11,8 +11,16 @@ const SYNC_KEY = 'contracts-finder';
 const SEARCH_SIZE = 1000;
 const MILES_PER_KM = 0.621371;
 export const RADIUS_MILES = 20;
+const POSTCODE_LOOKUP_LIMIT = 4;
 
 const UK_POSTCODE = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i;
+
+let openContractCache = null;
+let cacheWrite = 0;
+let cacheLoading = null;
+const postcodeJobs = new Map();
+const postcodeQueue = [];
+let postcodeActive = 0;
 
 export function isSyncDue(lastSuccessAt, now = new Date()) {
   if (!lastSuccessAt) return true;
@@ -50,11 +58,20 @@ export async function syncPublicContracts({ fetchImpl = fetch, now = new Date() 
       { $set: { status: 'Closed', lastSeenAt: now } }
     );
   }
+  await fillMissingNoticePoints(
+    await PublicContractNotice.find({
+      status: 'Open',
+      postcode: { $nin: ['', null] },
+      $or: [{ latitude: null }, { longitude: null }, { latitude: 0, longitude: 0 }],
+    }),
+    fetchImpl
+  );
   await SyncState.findOneAndUpdate(
     { key: SYNC_KEY },
     { $set: { lastSuccessAt: now, lastError: '' } },
     { upsert: true }
   );
+  await replaceOpenContractCache();
   return { fetched: rows.length, kept: seen.length, complete };
 }
 
@@ -78,28 +95,60 @@ export async function ensureAgencyPostcode(agency, fetchImpl = fetch) {
   return postcode || '';
 }
 
-export async function listOpenPublicContracts(now = new Date(), place = null, { fetchImpl = fetch } = {}) {
-  const [state, notices] = await Promise.all([
-    SyncState.findOne({ key: SYNC_KEY }),
-    PublicContractNotice.find({
-      status: 'Open',
-      $or: [{ deadlineAt: null }, { deadlineAt: { $gt: now } }],
-    }).sort({ deadlineAt: 1, publishedAt: -1 }),
-  ]);
-  if (place) await fillMissingNoticePoints(notices, fetchImpl);
-  const syncedAt = state?.lastSuccessAt || null;
-  const visible = place ? notices.filter((notice) => noticeIsVisible(notice, place)) : notices;
+/** Place used to filter the saved list. A missing postcode is looked up later, without holding the list. */
+export async function agencyPlaceForList(agency, fetchImpl = fetch) {
+  if (!agency) return null;
+  let postcode = agency.postcode || '';
+  if (!postcode) {
+    const fromAddress = extractUkPostcode(agency.address);
+    if (fromAddress) {
+      postcode = fromAddress;
+      agency.postcode = fromAddress;
+      if (agency._id) {
+        await CleaningAgency.updateOne(
+          { _id: agency._id, postcode: { $in: ['', null] } },
+          { $set: { postcode: fromAddress } }
+        );
+      }
+    } else {
+      rememberAgencyPostcode(agency, fetchImpl);
+    }
+  }
+  return {
+    latitude: agency.latitude,
+    longitude: agency.longitude,
+    postcode,
+  };
+}
+
+export function clearPublicContractCache() {
+  openContractCache = null;
+  cacheWrite += 1;
+}
+
+export async function publicContractRevision() {
+  const snapshot = await getOpenContractCache();
+  return { syncedAt: snapshot?.syncedAt || null };
+}
+
+export async function listOpenPublicContracts(now = new Date(), place = null) {
+  const snapshot = await getOpenContractCache();
+  const syncedAt = snapshot?.syncedAt || null;
+  const visible = (snapshot?.notices || []).filter((notice) => {
+    if (!noticeStillOpen(notice, now)) return false;
+    return place ? noticeIsVisible(notice, place) : true;
+  });
   return {
     syncedAt,
     radiusMiles: RADIUS_MILES,
     agencyPostcode: place?.postcode || '',
     notices: visible.map((notice) => {
       const distanceMiles = place ? milesFromAgency(place, notice) : null;
+      const firstSeenAt = notice.firstSeenAt ? new Date(notice.firstSeenAt) : null;
       return {
         id: notice.externalId,
         title: notice.title,
         buyer: notice.buyer,
-        summary: notice.summary,
         deadlineAt: notice.deadlineAt,
         publishedAt: notice.publishedAt,
         valueLow: notice.valueLow,
@@ -108,7 +157,7 @@ export async function listOpenPublicContracts(now = new Date(), place = null, { 
         region: notice.region,
         sourceUrl: notice.sourceUrl,
         distanceMiles,
-        isNew: Boolean(syncedAt && notice.firstSeenAt?.getTime() === syncedAt.getTime()),
+        isNew: Boolean(syncedAt && firstSeenAt && firstSeenAt.getTime() === syncedAt.getTime()),
       };
     }),
   };
@@ -208,6 +257,80 @@ function asDate(value) {
 function numberOrNull(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function noticeStillOpen(notice, now) {
+  if (!notice.deadlineAt) return true;
+  return new Date(notice.deadlineAt).getTime() > now.getTime();
+}
+
+async function replaceOpenContractCache() {
+  const write = ++cacheWrite;
+  const [state, notices] = await Promise.all([
+    SyncState.findOne({ key: SYNC_KEY }).lean(),
+    PublicContractNotice.find({ status: 'Open' }).sort({ deadlineAt: 1, publishedAt: -1 }).lean(),
+  ]);
+  if (write !== cacheWrite) return openContractCache;
+  openContractCache = {
+    syncedAt: state?.lastSuccessAt ? new Date(state.lastSuccessAt) : null,
+    notices,
+  };
+  return openContractCache;
+}
+
+async function getOpenContractCache() {
+  if (openContractCache) return openContractCache;
+  if (!cacheLoading) {
+    cacheLoading = replaceOpenContractCache().finally(() => {
+      cacheLoading = null;
+    });
+  }
+  return cacheLoading;
+}
+
+function rememberAgencyPostcode(agency, fetchImpl) {
+  const id = String(agency?._id || '');
+  if (!id || agency.postcode || postcodeJobs.has(id)) return;
+  const job = enqueuePostcodeLookup(async () => {
+    try {
+      const current = await CleaningAgency.findById(id);
+      if (!current || current.postcode) return;
+      const postcode =
+        extractUkPostcode(current.address) ||
+        (await reverseGeocodePostcode(current.latitude, current.longitude, fetchImpl));
+      if (!postcode) return;
+      await CleaningAgency.updateOne(
+        { _id: id, postcode: { $in: ['', null] } },
+        { $set: { postcode } }
+      );
+    } catch {
+      // The home already has the list. The next open can try the lookup again.
+    }
+  }).finally(() => {
+    postcodeJobs.delete(id);
+  });
+  postcodeJobs.set(id, job);
+}
+
+function enqueuePostcodeLookup(task) {
+  return new Promise((resolve, reject) => {
+    postcodeQueue.push({ task, resolve, reject });
+    drainPostcodeLookups();
+  });
+}
+
+function drainPostcodeLookups() {
+  while (postcodeActive < POSTCODE_LOOKUP_LIMIT && postcodeQueue.length) {
+    const item = postcodeQueue.shift();
+    postcodeActive += 1;
+    Promise.resolve()
+      .then(item.task)
+      .then(item.resolve, item.reject)
+      .finally(() => {
+        postcodeActive -= 1;
+        drainPostcodeLookups();
+      });
+  }
 }
 
 function hasMapPoint(latitude, longitude) {

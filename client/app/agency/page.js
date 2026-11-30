@@ -70,6 +70,8 @@ function PublicContractList({ pack }) {
   );
 }
 
+const CONTRACT_REFRESH_MS = 60 * 1000;
+
 const NEXT_STEP = {
   assigned: 'en_route',
   en_route: 'on_site',
@@ -104,16 +106,11 @@ export default function AgencyPage() {
     if (user?.mustSetPassword) router.replace('/auth/set-password');
   }, [user, router]);
 
-  const load = useCallback(async () => {
+  const loadWork = useCallback(async () => {
     const list = await api('/api/agencies/mine');
     setAgencies(list);
     const id = agencyId || (list[0]?._id ? String(list[0]._id) : '');
     if (!agencyId && id) setAgencyId(id);
-    const contractPath = id
-      ? `/api/public-contracts?agencyId=${encodeURIComponent(id)}`
-      : '/api/public-contracts';
-    const contractPack = await api(contractPath).catch(() => null);
-    if (contractPack) setPublicContracts(contractPack);
     if (!id) return;
     const [offerList, jobList, staffList] = await Promise.all([
       api(`/api/agencies/${id}/offers`),
@@ -125,12 +122,45 @@ export default function AgencyPage() {
     setStaff(staffList);
   }, [agencyId]);
 
+  const loadContracts = useCallback(async (id) => {
+    const pack = await api(`/api/public-contracts?agencyId=${encodeURIComponent(id)}`);
+    setPublicContracts(pack);
+  }, []);
+
   useEffect(() => {
     if (!user || user.mustSetPassword) return;
-    load().catch((e) => setError(e.message));
-    const t = setInterval(() => load().catch(() => {}), 5000);
+    loadWork().catch((e) => setError(e.message));
+    const t = setInterval(() => loadWork().catch(() => {}), 5000);
     return () => clearInterval(t);
-  }, [user, load]);
+  }, [user, loadWork]);
+
+  useEffect(() => {
+    if (!user || user.mustSetPassword || !agencyId) return;
+    let cancelled = false;
+    api(`/api/public-contracts?agencyId=${encodeURIComponent(agencyId)}`)
+      .then((pack) => {
+        if (!cancelled) setPublicContracts(pack);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user, agencyId]);
+
+  useEffect(() => {
+    if (!user || user.mustSetPassword || !agencyId) return;
+    const seen = publicContracts?.syncedAt || '';
+    const t = setInterval(() => {
+      api('/api/public-contracts/revision')
+        .then((meta) => {
+          const next = meta?.syncedAt || '';
+          if (next !== seen) return loadContracts(agencyId);
+          return null;
+        })
+        .catch(() => {});
+    }, CONTRACT_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [user, agencyId, publicContracts?.syncedAt, loadContracts]);
 
   async function expressInterest(requestId) {
     setError('');
@@ -141,7 +171,7 @@ export default function AgencyPage() {
         body: { agencyId },
       });
       setMessage('Interest sent. Waiting for the client to pick an agency.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -156,7 +186,7 @@ export default function AgencyPage() {
         body: { agencyId },
       });
       setMessage('Job locked to your agency. Assign staff next.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -173,7 +203,7 @@ export default function AgencyPage() {
       });
       setStaffForm({ name: '', email: '', password: '' });
       setMessage('Staff account created.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -194,7 +224,7 @@ export default function AgencyPage() {
         },
       });
       setMessage('Staff assigned (awaiting their confirm).');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -207,7 +237,7 @@ export default function AgencyPage() {
         method: 'POST',
         body: { status },
       });
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }

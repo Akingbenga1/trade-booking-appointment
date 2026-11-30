@@ -7,11 +7,14 @@ import { PublicContractNotice } from '../src/models/PublicContractNotice.js';
 import { SyncState } from '../src/models/SyncState.js';
 import { CleaningAgency } from '../src/models/CleaningAgency.js';
 import {
+  agencyPlaceForList,
+  clearPublicContractCache,
   ensureAgencyPostcode,
   extractUkPostcode,
   isCleaningNotice,
   isSyncDue,
   listOpenPublicContracts,
+  publicContractRevision,
   syncPublicContracts,
 } from '../src/services/contractsFinder.js';
 import { runSyncTick, startPublicContractSync } from '../src/services/publicContractSync.js';
@@ -140,6 +143,7 @@ describe('public cleaning contracts', () => {
       { externalId: 'clean-2' },
       { $set: { deadlineAt: new Date('2026-11-01T00:00:00Z') } }
     );
+    clearPublicContractCache();
     const hidden = await listOpenPublicContracts(new Date('2026-11-29T12:00:00Z'));
     assert.equal(hidden.notices.length, 0);
   });
@@ -228,40 +232,19 @@ describe('public cleaning contracts', () => {
         lastSeenAt: seenAt,
         sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/none',
       },
-      {
-        externalId: 'needs-point',
-        title: 'Postcode only',
-        status: 'Open',
-        postcode: 'B1 1AA',
-        deadlineAt: new Date('2026-12-20T10:00:00Z'),
-        firstSeenAt: seenAt,
-        lastSeenAt: seenAt,
-        sourceUrl: 'https://www.contractsfinder.service.gov.uk/Notice/needs-point',
-      },
     ]);
+    clearPublicContractCache();
     const pack = await listOpenPublicContracts(new Date('2026-11-29T12:00:00Z'), {
       latitude: 52.48,
       longitude: -1.89,
       postcode: 'B4 7PS',
-    }, {
-      fetchImpl: async (url, options) => {
-        assert.equal(options.method, 'POST');
-        assert.equal(url, 'https://api.postcodes.io/postcodes');
-        return {
-          ok: true,
-          json: async () => ({
-            result: [{ query: 'B1 1AA', result: { latitude: 52.48, longitude: -1.89 } }],
-          }),
-        };
-      },
     });
     const ids = pack.notices.map((row) => row.id).sort();
-    assert.deepEqual(ids, ['near', 'needs-point', 'none']);
+    assert.deepEqual(ids, ['near', 'none']);
     const near = pack.notices.find((row) => row.id === 'near');
     assert.ok(near.distanceMiles <= 20);
     assert.equal(pack.notices.find((row) => row.id === 'none').distanceMiles, null);
-    const saved = await PublicContractNotice.findOne({ externalId: 'needs-point' });
-    assert.equal(saved.latitude, 52.48);
+    assert.equal(pack.notices.find((row) => row.id === 'near').summary, undefined);
   });
 
   it('runs the morning search once, skips a second pass, and records a failure', async () => {
@@ -336,5 +319,116 @@ describe('public cleaning contracts', () => {
     pending({ ok: true, json: async () => ({ hitCount: 0, noticeList: [] }) });
     await slow;
     assert.equal(calls.length, 1);
+  });
+
+  it('fills missing map points during the morning search and serves later reads from memory', async () => {
+    const calls = [];
+    await syncPublicContracts({
+      now: new Date('2026-11-30T07:00:00Z'),
+      fetchImpl: async (url) => {
+        calls.push(String(url));
+        if (String(url).includes('postcodes.io')) {
+          return {
+            ok: true,
+            json: async () => ({
+              result: [{ query: 'B1 1AA', result: { latitude: 52.48, longitude: -1.89 } }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            hitCount: 1,
+            noticeList: [notice('geo-1', 'Geocode clean', '90911200', { coordinates: '', postcode: 'B1 1AA' })],
+          }),
+        };
+      },
+    });
+    assert.equal(calls.filter((url) => url.includes('postcodes.io')).length, 1);
+    const saved = await PublicContractNotice.findOne({ externalId: 'geo-1' });
+    assert.equal(saved.latitude, 52.48);
+    const revision = await publicContractRevision();
+    assert.equal(new Date(revision.syncedAt).toISOString(), '2026-11-30T07:00:00.000Z');
+
+    await PublicContractNotice.deleteMany({ externalId: 'geo-1' });
+    const fromMemory = await listOpenPublicContracts(new Date('2026-11-30T12:00:00Z'), {
+      latitude: 52.48,
+      longitude: -1.89,
+      postcode: 'B1 1AA',
+    });
+    assert.equal(fromMemory.notices.some((row) => row.id === 'geo-1'), true);
+
+    clearPublicContractCache();
+    const fromDb = await listOpenPublicContracts(new Date('2026-11-30T12:00:00Z'), {
+      latitude: 52.48,
+      longitude: -1.89,
+      postcode: 'B1 1AA',
+    });
+    assert.equal(fromDb.notices.some((row) => row.id === 'geo-1'), false);
+  });
+
+  it('returns the list place before a slow postcode lookup, and limits how many lookups run at once', async () => {
+    const ownerId = new mongoose.Types.ObjectId();
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const slowAgency = await CleaningAgency.create({
+      name: 'Slow Pin',
+      phone: '07000000003',
+      address: 'Pinned place with no postcode',
+      latitude: 51.5,
+      longitude: -0.12,
+      createdBy: ownerId,
+    });
+    const place = await agencyPlaceForList(slowAgency, async () => {
+      await gate;
+      return { ok: true, json: async () => ({ result: [{ postcode: 'WC2R 0BP' }] }) };
+    });
+    assert.equal(place.postcode, '');
+    assert.equal(place.latitude, 51.5);
+    release();
+    let saved = null;
+    for (let i = 0; i < 40; i += 1) {
+      saved = await CleaningAgency.findById(slowAgency._id);
+      if (saved.postcode === 'WC2R 0BP') break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(saved.postcode, 'WC2R 0BP');
+
+    let started = 0;
+    let releaseBurst;
+    const burstGate = new Promise((resolve) => {
+      releaseBurst = resolve;
+    });
+    const agencies = await Promise.all(
+      [1, 2, 3, 4, 5, 6].map((n) =>
+        CleaningAgency.create({
+          name: `Burst ${n}`,
+          phone: `0700000001${n}`,
+          address: `Pinned place ${n}`,
+          latitude: 51.5,
+          longitude: -0.1,
+          createdBy: ownerId,
+        })
+      )
+    );
+    for (const agency of agencies) {
+      agencyPlaceForList(agency, async () => {
+        started += 1;
+        await burstGate;
+        return { ok: true, json: async () => ({ result: [{ postcode: 'SW1A 1AA' }] }) };
+      });
+    }
+    for (let i = 0; i < 20 && started < 4; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(started, 4);
+    releaseBurst();
+    for (let i = 0; i < 20 && started < 6; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(started, 6);
+    await new Promise((resolve) => setTimeout(resolve, 50));
   });
 });
