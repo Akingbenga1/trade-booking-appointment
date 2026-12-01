@@ -9,6 +9,69 @@ import { formatScheduleRange } from '../../components/DateTimeRangePicker';
 import JobMap from '../../components/JobMap';
 import { MINIMUM_WAGE_PER_HOUR, formatPaySummary } from '../../lib/jobPay';
 
+function contractValue(low, high) {
+  const amounts = [low, high].filter((amount) => Number(amount) > 0);
+  if (!amounts.length) return '';
+  const money = (amount) =>
+    `£${Number(amount).toLocaleString('en-GB', { maximumFractionDigits: 0 })}`;
+  if (amounts.length === 1) return money(amounts[0]);
+  if (amounts[0] === amounts[1]) return money(amounts[0]);
+  return `${money(amounts[0])} – ${money(amounts[1])}`;
+}
+
+function PublicContractList({ pack }) {
+  const notices = pack?.notices || [];
+  return (
+    <div className="card stack" style={{ marginBottom: 16 }}>
+      <h2 style={{ margin: 0 }}>Public cleaning contracts</h2>
+      <p className="muted">
+        Open bids from Contracts Finder within {pack?.radiusMiles || 20} miles of your saved place
+        {pack?.agencyPostcode ? ` (${pack.agencyPostcode})` : ''}. Notices with no site are included.
+        Apply on the official notice. The search refreshes once a day.
+      </p>
+      {pack?.syncedAt ? (
+        <p className="muted">Last checked {new Date(pack.syncedAt).toLocaleString()}</p>
+      ) : (
+        <p className="muted">Not checked yet.</p>
+      )}
+      {notices.length === 0 ? <p className="muted">No open public cleaning contracts right now.</p> : null}
+      <div className="list">
+        {notices.map((notice) => (
+          <div className="item stack" key={notice.id}>
+            <div className="row">
+              <strong>{notice.title}</strong>
+              {notice.isNew ? <span className="badge">New</span> : null}
+              <a href={notice.sourceUrl} target="_blank" rel="noopener noreferrer">
+                View notice
+              </a>
+            </div>
+            {notice.buyer ? <div>{notice.buyer}</div> : null}
+            <div className="muted">
+              {notice.deadlineAt
+                ? `Reply by ${new Date(notice.deadlineAt).toLocaleString()}`
+                : 'No reply deadline listed'}
+              {contractValue(notice.valueLow, notice.valueHigh)
+                ? ` · ${contractValue(notice.valueLow, notice.valueHigh)}`
+                : ''}
+              {notice.distanceMiles != null ? ` · ${notice.distanceMiles} miles away` : ''}
+              {notice.distanceMiles == null &&
+              !notice.postcode &&
+              (!notice.region || notice.region === 'Any region')
+                ? ' · No single site'
+                : ''}
+              {notice.region || notice.postcode
+                ? ` · ${[notice.region, notice.postcode].filter(Boolean).join(' ')}`
+                : ''}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const CONTRACT_REFRESH_MS = 60 * 1000;
+
 const NEXT_STEP = {
   assigned: 'en_route',
   en_route: 'on_site',
@@ -26,6 +89,7 @@ export default function AgencyPage() {
   const [staff, setStaff] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [publicContracts, setPublicContracts] = useState(null);
   const [staffForm, setStaffForm] = useState({
     name: '',
     email: '',
@@ -42,7 +106,7 @@ export default function AgencyPage() {
     if (user?.mustSetPassword) router.replace('/auth/set-password');
   }, [user, router]);
 
-  const load = useCallback(async () => {
+  const loadWork = useCallback(async () => {
     const list = await api('/api/agencies/mine');
     setAgencies(list);
     const id = agencyId || (list[0]?._id ? String(list[0]._id) : '');
@@ -58,12 +122,45 @@ export default function AgencyPage() {
     setStaff(staffList);
   }, [agencyId]);
 
+  const loadContracts = useCallback(async (id) => {
+    const pack = await api(`/api/public-contracts?agencyId=${encodeURIComponent(id)}`);
+    setPublicContracts(pack);
+  }, []);
+
   useEffect(() => {
     if (!user || user.mustSetPassword) return;
-    load().catch((e) => setError(e.message));
-    const t = setInterval(() => load().catch(() => {}), 5000);
+    loadWork().catch((e) => setError(e.message));
+    const t = setInterval(() => loadWork().catch(() => {}), 5000);
     return () => clearInterval(t);
-  }, [user, load]);
+  }, [user, loadWork]);
+
+  useEffect(() => {
+    if (!user || user.mustSetPassword || !agencyId) return;
+    let cancelled = false;
+    api(`/api/public-contracts?agencyId=${encodeURIComponent(agencyId)}`)
+      .then((pack) => {
+        if (!cancelled) setPublicContracts(pack);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user, agencyId]);
+
+  useEffect(() => {
+    if (!user || user.mustSetPassword || !agencyId) return;
+    const seen = publicContracts?.syncedAt || '';
+    const t = setInterval(() => {
+      api('/api/public-contracts/revision')
+        .then((meta) => {
+          const next = meta?.syncedAt || '';
+          if (next !== seen) return loadContracts(agencyId);
+          return null;
+        })
+        .catch(() => {});
+    }, CONTRACT_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [user, agencyId, publicContracts?.syncedAt, loadContracts]);
 
   async function expressInterest(requestId) {
     setError('');
@@ -74,7 +171,7 @@ export default function AgencyPage() {
         body: { agencyId },
       });
       setMessage('Interest sent. Waiting for the client to pick an agency.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -89,7 +186,7 @@ export default function AgencyPage() {
         body: { agencyId },
       });
       setMessage('Job locked to your agency. Assign staff next.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -106,7 +203,7 @@ export default function AgencyPage() {
       });
       setStaffForm({ name: '', email: '', password: '' });
       setMessage('Staff account created.');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -127,7 +224,7 @@ export default function AgencyPage() {
         },
       });
       setMessage('Staff assigned (awaiting their confirm).');
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -140,7 +237,7 @@ export default function AgencyPage() {
         method: 'POST',
         body: { status },
       });
-      await load();
+      await loadWork();
     } catch (err) {
       setError(err.message);
     }
@@ -170,6 +267,8 @@ export default function AgencyPage() {
           </label>
         </div>
       ) : null}
+
+      <PublicContractList pack={publicContracts} />
 
       <div className="grid grid-2">
         <div className="card stack">

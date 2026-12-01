@@ -16,8 +16,10 @@ import agencyRoutes from './routes/agencies.js';
 import placesRoutes from './routes/places.js';
 import paymentRoutes from './routes/payments.js';
 import contractRoutes from './routes/contracts.js';
+import publicContractRoutes from './routes/publicContracts.js';
 import { handleStripeWebhook } from './services/paymentService.js';
 import { startEmailQueueWorker } from './services/emailQueue.js';
+import { startPublicContractSync } from './services/publicContractSync.js';
 import { startDeliveryQueueWorker } from './services/deliveryQueue.js';
 import { attachRealtime } from './services/realtime.js';
 
@@ -65,6 +67,7 @@ app.use('/api/agencies', agencyRoutes);
 app.use('/api/places', placesRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/contracts', contractRoutes);
+app.use('/api/public-contracts', publicContractRoutes);
 
 app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message || 'Server error' });
@@ -83,6 +86,7 @@ export async function startServer() {
 
   startEmailQueueWorker();
   startDeliveryQueueWorker();
+  startPublicContractSync();
 
   setInterval(() => {
     processExpiries().catch((e) => console.error('expiry job', e.message));
