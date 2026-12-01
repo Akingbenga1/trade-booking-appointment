@@ -41,6 +41,9 @@ function PublicContractList({ pack }) {
             <div className="row">
               <strong>{notice.title}</strong>
               {notice.isNew ? <span className="badge">New</span> : null}
+              <a href={notice.sourceUrl} target="_blank" rel="noopener noreferrer">
+                View notice
+              </a>
             </div>
             {notice.buyer ? <div>{notice.buyer}</div> : null}
             <div className="muted">
@@ -60,9 +63,6 @@ function PublicContractList({ pack }) {
                 ? ` · ${[notice.region, notice.postcode].filter(Boolean).join(' ')}`
                 : ''}
             </div>
-            <a href={notice.sourceUrl} target="_blank" rel="noopener noreferrer">
-              View notice
-            </a>
           </div>
         ))}
       </div>
