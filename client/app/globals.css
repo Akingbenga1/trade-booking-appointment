@@ -760,3 +760,21 @@ button.linkish {
 .cookie-actions {
   flex-wrap: wrap;
 }
+
+@media (max-width: 800px) {
+  .public-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .public-home .hero h1 {
+    font-size: 1.45rem;
+  }
+
+  .public-home,
+  .legal-page,
+  .hero,
+  .door-grid {
+    min-width: 0;
+  }
+}
