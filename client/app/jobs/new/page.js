@@ -156,6 +156,7 @@ export default function NewJobOfferPage() {
           {loading ? 'Saving…' : 'Add to the job list'}
         </button>
       </form>
+      <SiteFooter />
     </div>
   );
 }
