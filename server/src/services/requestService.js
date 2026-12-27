@@ -13,7 +13,6 @@ import { AgencyMembership } from '../models/AgencyMembership.js';
 import { config } from '../config.js';
 import { distanceKm } from './geo.js';
 import { notify, notifyMany } from './notify.js';
-import { enqueueEmail } from './emailQueue.js';
 import { isBusinessMember } from './businessService.js';
 import {
   getAgencyMemberUserIds,
