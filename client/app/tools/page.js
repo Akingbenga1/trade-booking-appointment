@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import PublicBar from '../../components/PublicBar';
+import SiteFooter from '../../components/SiteFooter';
 import FilterBar, { matchesQuery } from '../../components/FilterBar';
 import { api } from '../../lib/api';
 
@@ -105,6 +106,7 @@ export default function CleaningToolsPage() {
           </div>
         </section>
       ))}
+      <SiteFooter />
     </div>
   );
 }

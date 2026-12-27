@@ -1,4 +1,5 @@
 import { api, getStoredUser } from './api';
+import { hasNotificationConsent } from './cookieConsent';
 
 const PUSH_ROLES = new Set(['cleaner', 'business', 'cleaning_agency', 'agency_staff']);
 
@@ -26,6 +27,7 @@ function firebaseWebConfig() {
  */
 export async function registerWebPush() {
   if (typeof window === 'undefined') return null;
+  if (!hasNotificationConsent()) return null;
   if (!('Notification' in window) || !('serviceWorker' in navigator)) return null;
 
   const user = getStoredUser();

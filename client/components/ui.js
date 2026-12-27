@@ -16,12 +16,12 @@ export function useRequireRole(role) {
     const u = getStoredUser();
     setUser(u);
     if (!u) {
-      router.replace('/');
+      router.replace('/login');
       return;
     }
     const allowed = allowedKey ? allowedKey.split(',') : [];
     if (allowed.length && !allowed.includes(u.role)) {
-      router.replace('/');
+      router.replace('/login');
     }
   }, [router, allowedKey]);
 

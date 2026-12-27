@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { readConsent, subscribeConsent } from '../lib/cookieConsent';
 import 'leaflet/dist/leaflet.css';
 
 const DEFAULT_CENTER = { latitude: 51.5074, longitude: -0.1278 };
@@ -27,6 +28,15 @@ export default function LocationPicker({
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
   const [hint, setHint] = useState('');
+  const [mapsAllowed, setMapsAllowed] = useState(false);
+
+  useEffect(() => {
+    function sync() {
+      setMapsAllowed(readConsent().maps);
+    }
+    sync();
+    return subscribeConsent(sync);
+  }, []);
 
   const hasPin =
     value?.latitude != null &&
@@ -61,6 +71,7 @@ export default function LocationPicker({
   }, [value?.address]);
 
   useEffect(() => {
+    if (!mapsAllowed) return undefined;
     let cancelled = false;
     (async () => {
       const L = (await import('leaflet')).default;
@@ -111,7 +122,7 @@ export default function LocationPicker({
     };
     // Mount once; pin updates handled below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mapsAllowed]);
 
   useEffect(() => {
     const L = LRef.current;
@@ -217,11 +228,15 @@ export default function LocationPicker({
         <p className="muted">Pick a suggestion or place will not submit.</p>
       ) : null}
       {hint ? <p className="muted">{hint}</p> : null}
-      <div className="map-frame" ref={mapRef} />
+      {mapsAllowed ? <div className="map-frame" ref={mapRef} /> : (
+        <p className="muted">Map pictures stay off until you allow maps in cookie settings. You can still pick an address suggestion.</p>
+      )}
       {hasPin ? (
         <p className="muted">Change the address text to see new suggestions.</p>
       ) : null}
-      <p className="muted">Drag the pin to fine-tune; the address updates from the new spot.</p>
+      {mapsAllowed ? (
+        <p className="muted">Drag the pin to fine-tune; the address updates from the new spot.</p>
+      ) : null}
     </div>
   );
 }

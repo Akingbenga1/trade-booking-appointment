@@ -114,7 +114,7 @@ export default function AgencyRegisterPage() {
           </button>
         </form>
         <p className="muted">
-          Already registered? <Link href="/">Sign in</Link>
+          Already registered? <Link href="/login">Sign in</Link>
         </p>
       </div>
     </div>

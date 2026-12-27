@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import PublicBar from '../../../components/PublicBar';
+import SiteFooter from '../../../components/SiteFooter';
 import { api } from '../../../lib/api';
 
 const EMPTY = {
