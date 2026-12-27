@@ -28,7 +28,13 @@ export function useRequireRole(role) {
   return user;
 }
 
-const NOTIFY_ROLES = new Set(['client', 'business', 'cleaner', 'agency_staff']);
+const NOTIFY_ROLES = new Set([
+  'client',
+  'business',
+  'cleaner',
+  'agency_staff',
+  'cleaning_agency',
+]);
 /** Polling is a safety net; live alerts arrive over WebSocket. */
 const POLL_MS_CONNECTED = 60_000;
 const POLL_MS_DISCONNECTED = 15_000;
@@ -192,6 +198,16 @@ export function TopBar({ title }) {
         </div>
       </div>
       <div className="row">
+        {user?.role === 'business' ? (
+          <Link href="/client/jobs" className="muted">
+            My jobs
+          </Link>
+        ) : null}
+        {user?.role === 'business' ? (
+          <Link href="/client/agencies" className="muted">
+            Agencies
+          </Link>
+        ) : null}
         {user?.role === 'business' || user?.role === 'client' ? (
           <Link href="/client/archived" className="muted">
             Archived
@@ -210,6 +226,36 @@ export function TopBar({ title }) {
         {user?.role === 'cleaning_agency' ? (
           <Link href="/agency/contracts" className="muted">
             Contracts
+          </Link>
+        ) : null}
+        {user?.role === 'business' ? (
+          <Link href="/client/bank" className="muted">
+            Bank details
+          </Link>
+        ) : null}
+        {user?.role === 'business' ? (
+          <Link href="/client/receipts" className="muted">
+            Upload receipt
+          </Link>
+        ) : null}
+        {user?.role === 'cleaner' ? (
+          <Link href="/cleaner/receipts" className="muted">
+            Receipts
+          </Link>
+        ) : null}
+        {user?.role === 'cleaning_agency' ? (
+          <Link href="/agency/staff" className="muted">
+            Staff
+          </Link>
+        ) : null}
+        {user?.role === 'cleaning_agency' ? (
+          <Link href="/agency/bank" className="muted">
+            Bank details
+          </Link>
+        ) : null}
+        {user?.role === 'cleaning_agency' ? (
+          <Link href="/agency/receipts" className="muted">
+            Receipts
           </Link>
         ) : null}
         {user?.role === 'business' ? (

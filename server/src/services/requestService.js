@@ -32,10 +32,11 @@ import {
   assertHoursFit,
   buildJobSchedule,
   jobHourBudget,
-  parseAllocatedHours,
+  resolveStaffShare,
   roundHours,
 } from './jobHours.js';
 import { listRequestEvents, recordRequestEvent } from './requestEvents.js';
+import { enqueueEmail, htmlFromPlainText } from './emailQueue.js';
 
 /** Mongo filter: exclude soft-deleted requests. */
 export const notDeletedFilter = { deletedAt: null };
@@ -890,7 +891,7 @@ export async function assignAgencyStaff(
   requestId,
   agencyId,
   actorUserId,
-  { staffUserId, payRatePerHour, allocatedHours, allocatedDays }
+  { staffUserId, payRatePerHour, allocatedHours, allocatedDays, workStart, workEnd }
 ) {
   if (!(await isAgencyOwnerOrAdmin(actorUserId, agencyId))) {
     const err = new Error('Forbidden');
@@ -920,7 +921,8 @@ export async function assignAgencyStaff(
     throw err;
   }
 
-  const hours = parseAllocatedHours({ allocatedHours, allocatedDays });
+  const share = resolveStaffShare(request, { workStart, workEnd, allocatedHours, allocatedDays });
+  const hours = share.hours;
   const used = await allocatedHoursForRequest(requestId);
   assertHoursFit(jobHourBudget(request), used, hours);
   const payFields = quoteHourlyPay(payRatePerHour, hours);
@@ -946,6 +948,8 @@ export async function assignAgencyStaff(
     agencyId,
     staffUserId,
     confirmStatus: 'pending',
+    workStart: share.workStart,
+    workEnd: share.workEnd,
     assignedAt: new Date(),
   });
   await StaffJobPay.create({
@@ -977,8 +981,63 @@ export async function assignAgencyStaff(
     body: 'Your agency assigned you to a cleaning job. Please confirm or decline.',
     requestId,
   });
+  await queueStaffAssignmentEmail(request, agencyId, staffUserId, payFields, share);
 
   return hydrateRequest(request);
+}
+
+function gbp(amount) {
+  return `£${Number(amount).toFixed(2)}`;
+}
+
+function formatJobWindow(start, end) {
+  if (!start || !end) return 'Not set';
+  const options = { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' };
+  const from = new Date(start).toLocaleString('en-GB', options);
+  const to = new Date(end).toLocaleString('en-GB', options);
+  return `${from} to ${to}`;
+}
+
+async function queueStaffAssignmentEmail(request, agencyId, staffUserId, payFields, share) {
+  try {
+    const [staffUser, agency] = await Promise.all([
+      User.findById(staffUserId).select('name email'),
+      CleaningAgency.findById(agencyId).select('name'),
+    ]);
+    if (!staffUser?.email) return;
+    const agencyName = agency?.name || 'Your agency';
+    const text = [
+      `Hi ${staffUser.name},`,
+      '',
+      `${agencyName} assigned you to a cleaning job. Confirm or decline it in the app.`,
+      '',
+      `Job: ${request.serviceDetails}`,
+      `Address: ${request.address}`,
+      `When: ${formatJobWindow(request.scheduleStart, request.scheduleEnd)}`,
+      `Your hours: ${payFields.durationHours}`,
+      share?.workStart
+        ? `Your time: ${formatJobWindow(share.workStart, share.workEnd)}`
+        : null,
+      `Your pay: ${gbp(payFields.payRatePerHour)} per hour, ${gbp(payFields.totalAmount)} in total`,
+      '',
+      `Sign in: ${config.clientOrigin}`,
+    ]
+      .filter((line) => line != null)
+      .join('\n');
+    enqueueEmail({
+      to: staffUser.email,
+      subject: `${agencyName} assigned you to a job`,
+      text,
+      html: htmlFromPlainText(text),
+      meta: {
+        kind: 'staff_assigned',
+        userId: String(staffUser._id),
+        requestId: String(request._id),
+      },
+    });
+  } catch (err) {
+    console.error('[email] staff assignment failed', err.message);
+  }
 }
 
 /** Add one or more staff. Each person is paid their own rate times the job hours. */
@@ -1000,7 +1059,6 @@ export async function assignAgencyStaffMany(requestId, agencyId, actorUserId, st
       err.status = 400;
       throw err;
     }
-    parseAllocatedHours(row);
   }
 
   const request = await CleaningRequest.findById(requestId);
@@ -1009,7 +1067,7 @@ export async function assignAgencyStaffMany(requestId, agencyId, actorUserId, st
     err.status = 404;
     throw err;
   }
-  const incoming = staff.reduce((sum, row) => sum + parseAllocatedHours(row), 0);
+  const incoming = staff.reduce((sum, row) => sum + resolveStaffShare(request, row).hours, 0);
   const used = await allocatedHoursForRequest(requestId);
   assertHoursFit(jobHourBudget(request), used, incoming);
 
@@ -1018,7 +1076,10 @@ export async function assignAgencyStaffMany(requestId, agencyId, actorUserId, st
     latest = await assignAgencyStaff(requestId, agencyId, actorUserId, {
       staffUserId: row.staffUserId,
       payRatePerHour: row.payRatePerHour,
-      allocatedHours: parseAllocatedHours(row),
+      allocatedHours: row.allocatedHours,
+      allocatedDays: row.allocatedDays,
+      workStart: row.workStart,
+      workEnd: row.workEnd,
     });
   }
   return latest;

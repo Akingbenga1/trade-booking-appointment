@@ -8,6 +8,7 @@ import { StatusBadge, TopBar, useRequireRole } from '../../components/ui';
 import { formatScheduleRange } from '../../components/DateTimeRangePicker';
 import JobMap from '../../components/JobMap';
 import { MINIMUM_WAGE_PER_HOUR, formatPaySummary } from '../../lib/jobPay';
+import FilterBar, { matchesQuery } from '../../components/FilterBar';
 
 function contractValue(low, high) {
   const amounts = [low, high].filter((amount) => Number(amount) > 0);
@@ -95,6 +96,8 @@ export default function AgencyPage() {
     email: '',
     password: '',
   });
+  const [jobQuery, setJobQuery] = useState('');
+  const [jobStage, setJobStage] = useState('any');
   const [assignForm, setAssignForm] = useState({
     requestId: '',
     staffUserId: '',
@@ -246,10 +249,31 @@ export default function AgencyPage() {
   if (!user || user.mustSetPassword) return null;
 
   const pendingOffers = offers.filter((o) => o.offer?.status === 'pending');
+  const working = new Set(['assigned', 'en_route', 'on_site', 'in_progress']);
+  const finished = new Set(['completed', 'cancelled', 'unmatched']);
+  const visibleJobs = jobs.filter((job) => {
+    if (!matchesQuery(jobQuery, [job.serviceDetails, job.address])) return false;
+    if (jobStage === 'working' && !working.has(job.status)) return false;
+    if (jobStage === 'finished' && !finished.has(job.status)) return false;
+    return true;
+  });
+  const jobChoices =
+    assignForm.requestId && !visibleJobs.some((job) => String(job._id) === String(assignForm.requestId))
+      ? jobs.filter((job) => String(job._id) === String(assignForm.requestId)).concat(visibleJobs)
+      : visibleJobs;
 
   return (
     <div className="shell">
       <TopBar title="Cleaning agency" />
+      <p className="muted">
+        <Link href="/agency/staff">Staff</Link>
+        {' · '}
+        <Link href="/agency/payments">View payments</Link>
+        {' · '}
+        <Link href="/agency/receipts">Payment receipts</Link>
+        {' · '}
+        <Link href="/agency/bank">Bank details</Link>
+      </p>
       {error ? <div className="error">{error}</div> : null}
       {message ? <div className="success">{message}</div> : null}
 
@@ -286,7 +310,7 @@ export default function AgencyPage() {
                   <StatusBadge status={offer.status} />
                   <span className="muted">{offer.distanceKm} km</span>
                 </div>
-                <div>{request.serviceDetails}</div>
+                <Link href={`/agency/offers/${request._id}`}>{request.serviceDetails}</Link>
                 <JobMap
                   address={request.address}
                   latitude={request.latitude}
@@ -301,6 +325,7 @@ export default function AgencyPage() {
                   <div className="muted">Company pay: {formatPaySummary(request.pay)}</div>
                 ) : null}
                 <div className="row">
+                  <Link href={`/agency/offers/${request._id}`}>View details</Link>
                   <button type="button" onClick={() => expressInterest(request._id)}>
                     Express interest
                   </button>
@@ -316,7 +341,14 @@ export default function AgencyPage() {
         </div>
 
         <div className="card stack">
-          <h2>Staff</h2>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2 style={{ margin: 0 }}>Staff</h2>
+            <span>
+              <Link href="/agency/staff">View staff</Link>
+              {' · '}
+              <Link href="/agency/staff/bulk">add many staff</Link>
+            </span>
+          </div>
           <form className="stack" onSubmit={createStaff}>
             <label>
               Name
@@ -347,19 +379,29 @@ export default function AgencyPage() {
             </label>
             <button type="submit">Create staff</button>
           </form>
-          <div className="list">
-            {staff.map((s) => (
-              <div className="item row" key={String(s.membershipId)}>
-                <span>{s.user?.name}</span>
-                <span className="muted">{s.user?.email}</span>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
 
       <div className="card stack" style={{ marginTop: 16 }}>
         <h2>Assigned jobs</h2>
+        <FilterBar
+          query={jobQuery}
+          onQuery={setJobQuery}
+          placeholder="Search job name or address"
+          count={visibleJobs.length}
+          total={jobs.length}
+          active={Boolean(jobQuery.trim() || jobStage !== 'any')}
+          onClear={() => {
+            setJobQuery('');
+            setJobStage('any');
+          }}
+        >
+          <select aria-label="Job stage" value={jobStage} onChange={(event) => setJobStage(event.target.value)}>
+            <option value="any">Any stage</option>
+            <option value="working">Still working</option>
+            <option value="finished">Finished</option>
+          </select>
+        </FilterBar>
         <form className="stack" onSubmit={assignStaff} style={{ marginBottom: 12 }}>
           <h3>Assign staff to a job</h3>
           <label>
@@ -370,7 +412,7 @@ export default function AgencyPage() {
               onChange={(e) => setAssignForm({ ...assignForm, requestId: e.target.value })}
             >
               <option value="">Select…</option>
-              {jobs.map((j) => (
+              {jobChoices.map((j) => (
                 <option key={j._id} value={j._id}>
                   {j.serviceDetails} ({j.status})
                 </option>
@@ -422,7 +464,8 @@ export default function AgencyPage() {
           <button type="submit">Assign</button>
         </form>
         <div className="list">
-          {jobs.map((r) => (
+          {visibleJobs.length === 0 ? <p className="muted">No jobs match.</p> : null}
+          {visibleJobs.map((r) => (
             <div className="item stack" key={r._id}>
               <StatusBadge status={r.status} />
               <div>{r.serviceDetails}</div>

@@ -1,10 +1,16 @@
 import Stripe from 'stripe';
 import { CleaningRequest } from '../models/CleaningRequest.js';
+import { CleaningAgency } from '../models/CleaningAgency.js';
+import { bankToPublic } from './agencyBank.js';
 import { BusinessPayment } from '../models/BusinessPayment.js';
 import { Transaction } from '../models/Transaction.js';
+import { PaymentReceipt } from '../models/PaymentReceipt.js';
 import { PaymentProviderEvent } from '../models/PaymentProviderEvent.js';
 import { config } from '../config.js';
 import { isBusinessMember } from './businessService.js';
+import { isAgencyOwnerOrAdmin } from './agencyService.js';
+import { Business } from '../models/Business.js';
+import { User } from '../models/User.js';
 import { payToPublic } from './jobPay.js';
 import { applyPaymentStatus } from './payments/core.js';
 import { mapStripeEvent } from './payments/stripeAdapter.js';
@@ -179,6 +185,21 @@ export async function confirmCheckoutPayment(requestId, user, sessionId) {
 
 export async function getPaymentForRequest(requestId, user) {
   const { request, businessPayment, transaction } = await assertCanPay(requestId, user);
+  const agencyId = request.assignedAgencyId || request.selectedAgencyId;
+  let agency = null;
+  if (agencyId) {
+    const row = await CleaningAgency.findById(agencyId).select(
+      'name +bankAccountName +bankName +bankSortCode +bankAccountNumber'
+    );
+    if (row) {
+      agency = { id: row._id, name: row.name, bank: bankToPublic(row) };
+    }
+  }
+  let cleaner = null;
+  if (!agency && request.assignedCleanerId) {
+    const person = await User.findById(request.assignedCleanerId).select('name');
+    if (person) cleaner = { id: person._id, name: person.name };
+  }
   return {
     request: {
       id: request._id,
@@ -189,6 +210,8 @@ export async function getPaymentForRequest(requestId, user) {
       scheduleEnd: request.scheduleEnd,
     },
     pay: payToPublic(businessPayment, transaction),
+    agency,
+    cleaner,
   };
 }
 
@@ -220,21 +243,26 @@ export async function listBusinessTransactions(user, businessId) {
   const txIds = ownership.map((o) => o.transactionId).filter(Boolean);
   const requestIds = ownership.map((o) => o.requestId);
 
-  const [transactions, requests] = await Promise.all([
+  const [transactions, requests, receipts] = await Promise.all([
     txIds.length ? Transaction.find({ _id: { $in: txIds } }) : [],
     requestIds.length
       ? CleaningRequest.find({ _id: { $in: requestIds } }).select(
-          'serviceDetails address status deletedAt'
+          'serviceDetails address status deletedAt scheduleStart scheduleEnd'
         )
+      : [],
+    requestIds.length
+      ? PaymentReceipt.find({ requestId: { $in: requestIds } }).select('requestId originalName')
       : [],
   ]);
 
   const txById = new Map(transactions.map((t) => [String(t._id), t]));
   const byRequest = new Map(requests.map((r) => [String(r._id), r]));
+  const receiptByRequest = new Map(receipts.map((row) => [String(row.requestId), row]));
 
   return ownership.map((bp) => {
     const tx = txById.get(String(bp.transactionId));
     const request = byRequest.get(String(bp.requestId));
+    const receipt = receiptByRequest.get(String(bp.requestId));
     return {
       id: tx?._id || bp._id,
       date: tx?.paidAt || tx?.updatedAt || bp.updatedAt || bp.createdAt,
@@ -242,9 +270,79 @@ export async function listBusinessTransactions(user, businessId) {
       currency: tx?.currency || 'GBP',
       requestId: bp.requestId,
       jobLabel: request?.serviceDetails || 'Cleaning request',
+      scheduleStart: request?.scheduleStart || null,
+      scheduleEnd: request?.scheduleEnd || null,
       requestStatus: request?.status || null,
       status: tx?.status || 'unpaid',
       providerId: tx?.providerPaymentId || tx?.providerCheckoutSessionId || null,
+      receiptUrl: tx?.receiptUrl || null,
+      receiptId: receipt?._id || null,
+      receiptName: receipt?.originalName || null,
+    };
+  });
+}
+
+/**
+ * Payments for jobs locked to one agency. Business jobs use the payment record.
+ * Personal jobs have no charge, so the row says who posted them and that nothing is due.
+ */
+export async function listAgencyPayments(user, agencyId) {
+  if (user.role !== 'cleaning_agency') {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  if (!(await isAgencyOwnerOrAdmin(user.id, agencyId))) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+
+  const requests = await CleaningRequest.find({
+    assignedAgencyId: agencyId,
+    deletedAt: null,
+  })
+    .select('serviceDetails address status clientId businessId updatedAt scheduleStart scheduleEnd')
+    .sort({ updatedAt: -1 });
+
+  const requestIds = requests.map((row) => row._id);
+  const ownership = requestIds.length
+    ? await BusinessPayment.find({ requestId: { $in: requestIds } })
+    : [];
+  const txIds = ownership.map((row) => row.transactionId).filter(Boolean);
+  const transactions = txIds.length ? await Transaction.find({ _id: { $in: txIds } }) : [];
+  const businesses = await Business.find({
+    _id: { $in: requests.map((row) => row.businessId).filter(Boolean) },
+  }).select('name');
+  const clients = await User.find({
+    _id: { $in: requests.map((row) => row.clientId).filter(Boolean) },
+  }).select('name');
+
+  const payByRequest = new Map(ownership.map((row) => [String(row.requestId), row]));
+  const txById = new Map(transactions.map((row) => [String(row._id), row]));
+  const businessName = new Map(businesses.map((row) => [String(row._id), row.name]));
+  const clientName = new Map(clients.map((row) => [String(row._id), row.name]));
+
+  return requests.map((request) => {
+    const pay = payByRequest.get(String(request._id));
+    const tx = pay ? txById.get(String(pay.transactionId)) : null;
+    const isBusiness = Boolean(request.businessId);
+    return {
+      id: String(tx?._id || request._id),
+      requestId: request._id,
+      date: tx?.paidAt || tx?.updatedAt || request.updatedAt,
+      amount: tx ? tx.amount : null,
+      currency: tx?.currency || 'GBP',
+      jobLabel: request.serviceDetails,
+      address: request.address,
+      scheduleStart: request.scheduleStart,
+      scheduleEnd: request.scheduleEnd,
+      requestStatus: request.status,
+      status: tx?.status || 'none',
+      payerName: isBusiness
+        ? businessName.get(String(request.businessId)) || 'Business'
+        : clientName.get(String(request.clientId)) || 'Client',
+      payerKind: isBusiness ? 'business' : 'client',
       receiptUrl: tx?.receiptUrl || null,
     };
   });

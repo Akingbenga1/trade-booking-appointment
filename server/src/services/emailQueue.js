@@ -3,8 +3,18 @@ import { config } from '../config.js';
 
 /** @type {{ to: string, subject: string, text: string, html?: string, meta?: object }[]} */
 const queue = [];
-/** @type {{ to: string, subject: string, text: string, html?: string, meta?: object }[]} */
+/** Recent jobs kept for tests. Capped so a long process does not grow without limit. */
 const recorded = [];
+
+export function htmlFromPlainText(text) {
+  return String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .split('\n')
+    .map((line) => `<p>${line || '&nbsp;'}</p>`)
+    .join('');
+}
 let processing = false;
 let transporter = null;
 let intervalStarted = false;
@@ -39,9 +49,11 @@ export function enqueueEmail(job) {
     to: entry.to,
     subject: entry.subject,
     text: entry.text,
-    html: entry.html,
+    html: entry.html || '',
+    kind: entry.meta?.kind || '',
     meta: entry.meta,
   });
+  if (recorded.length > 200) recorded.shift();
   console.log(
     `[email] enqueued id=${id} to=${entry.to} subject="${entry.subject}" queueDepth=${queue.length}`
   );
@@ -124,7 +136,7 @@ export function _emailQueueDepth() {
   return queue.length;
 }
 
-/** Test helper: emails queued since the last take, including ones already sent or skipped. */
+/** Test helper. Returns and clears emails queued since the last call. */
 export function _takeRecordedEmails() {
   return recorded.splice(0, recorded.length);
 }
