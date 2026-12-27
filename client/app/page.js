@@ -80,6 +80,21 @@ export default function HomePage() {
         </article>
       </section>
 
+      <section className="grid grid-2">
+        <article className="card stack">
+          <h2>Who this is for</h2>
+          <p>A business with offices, shops, or sites that need regular or one-off cleaning.</p>
+          <p>A cleaning agency that wants nearby paid jobs and a clear record of each booking.</p>
+          <p>The public home is written for those two sides. Agency staff use the account their agency creates.</p>
+        </article>
+        <article className="card stack">
+          <h2>Why use the hub</h2>
+          <p>The job, the chosen agency, the contract files, and the payment sit in one place.</p>
+          <p>A business can see which agencies are available, nearby, or already interested.</p>
+          <p>An agency can see nearby offers and public cleaning contracts within 20 miles of its saved place.</p>
+        </article>
+      </section>
+
       <section className="card stack">
         <h2>How a job moves</h2>
         <ol className="steps">
@@ -94,6 +109,64 @@ export default function HomePage() {
         <div className="row">
           <Link href="/fees">See fees</Link>
           <Link href="/jobs">Browse open job offers</Link>
+        </div>
+      </section>
+
+      <section className="card stack">
+        <h2>What you get after you join</h2>
+        <div className="grid grid-2">
+          <div className="stack">
+            <h3>Business</h3>
+            <p>A business home to post work for one or more businesses.</p>
+            <p>A jobs page, an agencies page, contracts, payments, bank details, and receipt upload.</p>
+          </div>
+          <div className="stack">
+            <h3>Cleaning agency</h3>
+            <p>An agency home with nearby offers, assigned jobs, and the public contracts list.</p>
+            <p>Staff pages, contracts, payments, bank details, and receipts.</p>
+          </div>
+        </div>
+      </section>
+
+      <section className="card stack">
+        <h2>Common questions</h2>
+        <div className="faq">
+          <h3>Does it cost anything to register?</h3>
+          <p>No. Registering a business is free. Registering a cleaning agency is free.</p>
+        </div>
+        <div className="faq">
+          <h3>What does a business pay?</h3>
+          <p>The business pays the job total: the hourly rate times the hours. A business job must be at least £12.71 an hour.</p>
+        </div>
+        <div className="faq">
+          <h3>Is there a separate booking fee?</h3>
+          <p>No. The app does not add a booking fee on top of the job total. The fees page has the full note.</p>
+        </div>
+        <div className="faq">
+          <h3>How does a business choose an agency?</h3>
+          <p>Nearby agencies can show interest. The business picks one. The agency then accepts the job and assigns staff.</p>
+        </div>
+        <div className="faq">
+          <h3>Can both sides keep the contract and the receipt?</h3>
+          <p>Yes. They can upload contract files, pay by card or bank transfer, and keep the receipt on the job.</p>
+        </div>
+        <p>
+          <Link href="/fees">Read the fees</Link>
+          {' · '}
+          <Link href="/terms">Read the terms and conditions</Link>
+        </p>
+      </section>
+
+      <section className="card stack close-cta">
+        <h2>Start with the side that matches you</h2>
+        <p>Register the business if you need cleaning. Register the agency if you run the cleaning team.</p>
+        <div className="door-grid">
+          <Link className="button-link" href="/register/business">
+            Register your business
+          </Link>
+          <Link className="button-link" href="/register/agency">
+            Register a cleaning agency
+          </Link>
         </div>
       </section>
 
