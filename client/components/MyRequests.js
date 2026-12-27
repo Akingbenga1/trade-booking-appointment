@@ -8,6 +8,9 @@ import { formatScheduleRange } from './DateTimeRangePicker';
 import { MINIMUM_WAGE_PER_HOUR, formatGbp, formatPaySummary } from '../lib/jobPay';
 import { describeJob } from '../lib/jobHours';
 import { hasPlacePin } from '../lib/place';
+import ContractDocuments from './ContractDocuments';
+
+const CONTRACT_STATUSES = new Set(['assigned', 'en_route', 'on_site', 'in_progress', 'completed']);
 
 export default function MyRequests({
   requests,
@@ -18,6 +21,16 @@ export default function MyRequests({
   rematchDraft,
   title = 'My requests',
 }) {
+  async function withdrawJob(id) {
+    setError('');
+    try {
+      await api(`/api/requests/${id}/withdraw-agency`, { method: 'POST' });
+      await onReload();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function cancel(id) {
     setError('');
     try {
@@ -152,12 +165,25 @@ export default function MyRequests({
               {r.assignedCleanerId ? (
                 <div className="muted">Assigned cleaner: {r.assignedCleanerId.name || r.assignedCleanerId}</div>
               ) : null}
+              {user.role === 'business' &&
+              r.businessId &&
+              r.assignedAgencyId &&
+              CONTRACT_STATUSES.has(r.status) ? (
+                <ContractDocuments requestId={r._id} />
+              ) : null}
               {r.assignedAgencyId ? (
-                <div className="muted">
-                  Agency: {r.assignedAgency?.name || r.assignedAgencyId?.name || r.assignedAgencyId}
-                  {r.assignedStaffIds?.length
-                    ? ` · Staff: ${r.assignedStaffIds.map((s) => s.name || s).join(', ')}`
-                    : ''}
+                <div className="row" style={{ flexWrap: 'wrap' }}>
+                  <span className="muted">
+                    Agency: {r.assignedAgency?.name || r.assignedAgencyId?.name || r.assignedAgencyId}
+                    {r.assignedStaffIds?.length
+                      ? ` · Staff: ${r.assignedStaffIds.map((s) => s.name || s).join(', ')}`
+                      : ''}
+                  </span>
+                  {r.status === 'assigned' ? (
+                    <button className="secondary" type="button" onClick={() => withdrawJob(r._id)}>
+                      Withdraw job
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
               {r.status === 'open' ? <AgencyInterestPicker requestId={r._id} onPicked={onReload} /> : null}
@@ -224,7 +250,7 @@ function AgencyInterestPicker({ requestId, onPicked }) {
     (async () => {
       try {
         const list = await api(`/api/requests/${requestId}/interests`);
-        if (!cancelled) setInterests(list.filter((i) => i.status === 'interested'));
+        if (!cancelled) setInterests(list);
       } catch {
         if (!cancelled) setInterests([]);
       }
@@ -247,19 +273,41 @@ function AgencyInterestPicker({ requestId, onPicked }) {
     }
   }
 
-  if (!interests.length) return null;
+  async function withdraw() {
+    setError('');
+    try {
+      await api(`/api/requests/${requestId}/withdraw-agency`, { method: 'POST' });
+      await onPicked();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const choices = interests.filter((i) => i.status === 'interested');
+  const selected = interests.find((i) => i.status === 'selected');
+  if (!choices.length && !selected) return null;
 
   return (
     <div className="stack">
-      <div className="muted">Interested agencies — pick one:</div>
+      {choices.length ? <div className="muted">Interested agencies — pick one:</div> : null}
       {error ? <div className="error">{error}</div> : null}
-      <div className="row" style={{ flexWrap: 'wrap' }}>
-        {interests.map((i) => (
-          <button key={String(i._id)} type="button" onClick={() => pick(i.agencyId?._id || i.agencyId)}>
-            Pick {i.agencyId?.name || 'agency'}
+      {choices.length ? (
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {choices.map((i) => (
+            <button key={String(i._id)} type="button" onClick={() => pick(i.agencyId?._id || i.agencyId)}>
+              Pick {i.agencyId?.name || 'agency'}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {selected ? (
+        <div className="row">
+          <span>Selected: {selected.agencyId?.name || 'agency'}</span>
+          <button className="secondary" type="button" onClick={withdraw}>
+            Withdraw job
           </button>
-        ))}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

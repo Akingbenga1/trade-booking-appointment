@@ -7,6 +7,7 @@ const cleaningAgencySchema = new mongoose.Schema(
     address: { type: String, required: true },
     latitude: { type: Number, required: true },
     longitude: { type: Number, required: true },
+    postcode: { type: String, default: '' },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

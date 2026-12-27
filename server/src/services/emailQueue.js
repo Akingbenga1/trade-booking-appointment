@@ -51,6 +51,7 @@ export function enqueueEmail(job) {
     text: entry.text,
     html: entry.html || '',
     kind: entry.meta?.kind || '',
+    meta: entry.meta,
   });
   if (recorded.length > 200) recorded.shift();
   console.log(

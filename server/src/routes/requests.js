@@ -17,6 +17,7 @@ import {
   hydrateRequest,
   expressAgencyInterest,
   pickAgencyForRequest,
+  withdrawAgencyPick,
   agencyAcceptRequest,
   assignAgencyStaff,
   assignAgencyStaffMany,
@@ -498,6 +499,20 @@ router.post(
       const { agencyId } = req.body;
       if (!agencyId) return res.status(400).json({ error: 'agencyId required' });
       const request = await pickAgencyForRequest(req.params.id, agencyId, req.user);
+      res.json(request);
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  }
+);
+
+router.post(
+  '/:id/withdraw-agency',
+  requireAuth,
+  requireRole('client', 'business', 'admin'),
+  async (req, res) => {
+    try {
+      const request = await withdrawAgencyPick(req.params.id, req.user);
       res.json(request);
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message });
