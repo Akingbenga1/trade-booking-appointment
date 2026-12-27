@@ -198,6 +198,16 @@ export function TopBar({ title }) {
         </div>
       </div>
       <div className="row">
+        {user?.role === 'business' ? (
+          <Link href="/client/jobs" className="muted">
+            My jobs
+          </Link>
+        ) : null}
+        {user?.role === 'business' ? (
+          <Link href="/client/agencies" className="muted">
+            Agencies
+          </Link>
+        ) : null}
         {user?.role === 'business' || user?.role === 'client' ? (
           <Link href="/client/archived" className="muted">
             Archived
@@ -221,6 +231,11 @@ export function TopBar({ title }) {
         {user?.role === 'cleaner' ? (
           <Link href="/cleaner/receipts" className="muted">
             Receipts
+          </Link>
+        ) : null}
+        {user?.role === 'cleaning_agency' ? (
+          <Link href="/agency/staff" className="muted">
+            Staff
           </Link>
         ) : null}
         {user?.role === 'cleaning_agency' ? (
