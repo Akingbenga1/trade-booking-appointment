@@ -8,6 +8,7 @@ export default function SiteFooter() {
     <footer className="site-footer">
       <Link href="/fees">Fees</Link>
       <Link href="/terms">Terms and conditions</Link>
+      <Link href="/privacy">Privacy</Link>
       <Link href="/cookies">Cookies</Link>
       <button className="linkish" type="button" onClick={openCookieSettings}>
         Cookie settings

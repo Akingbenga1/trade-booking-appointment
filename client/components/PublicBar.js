@@ -16,6 +16,7 @@ export default function PublicBar({ title, subtitle }) {
         <Link href="/tools/new">Add a tool</Link>
         <Link href="/fees">Fees</Link>
         <Link href="/terms">Terms</Link>
+        <Link href="/privacy">Privacy</Link>
         <Link href="/login">Sign in</Link>
       </div>
     </div>

@@ -84,7 +84,7 @@ export default function CookieBanner() {
           )}
         </div>
         <p className="muted">
-          Read the <Link href="/cookies">cookie list</Link> and the <Link href="/terms">terms and conditions</Link>.
+          Read the <Link href="/cookies">cookie list</Link>, the <Link href="/privacy">privacy page</Link>, and the <Link href="/terms">terms and conditions</Link>.
         </p>
       </div>
     </div>

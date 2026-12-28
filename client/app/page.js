@@ -36,6 +36,7 @@ export default function HomePage() {
         <div className="public-links">
           <Link href="/fees">Fees</Link>
           <Link href="/terms">Terms</Link>
+          <Link href="/privacy">Privacy</Link>
           {accountHref ? <Link href={accountHref}>Open your account</Link> : <Link href="/login">Sign in</Link>}
         </div>
       </header>
@@ -93,6 +94,46 @@ export default function HomePage() {
           <p>A business can see which agencies are available, nearby, or already interested.</p>
           <p>An agency can see nearby offers and public cleaning contracts within 20 miles of its saved place.</p>
         </article>
+      </section>
+
+      <section className="grid grid-2">
+        <article className="card stack">
+          <h2>Who we are</h2>
+          <p>Cleaning Booking Hub is the public name of this service.</p>
+          <p>It is offered in the United Kingdom, for UK businesses and UK cleaning agencies.</p>
+          <p>After you register, write from the email on your account. We reply to that address.</p>
+        </article>
+        <article className="card stack">
+          <h2>Where it works</h2>
+          <p>The hub is for cleaning jobs at UK sites.</p>
+          <p>A posted job is shown to nearby agencies within about 20 km of the job place.</p>
+          <p>Public cleaning contracts on the agency home are those within 20 miles of the agency’s saved place, plus notices with no single site.</p>
+        </article>
+      </section>
+
+      <section className="grid grid-2">
+        <article className="card stack">
+          <h2>Who does the cleaning</h2>
+          <p>The hub records the job, the chosen agency, the files, and the payment status.</p>
+          <p>The chosen cleaning agency does the work, with the staff it assigns.</p>
+          <p>Cleaning Booking Hub is not the cleaner.</p>
+        </article>
+        <article className="card stack">
+          <h2>What an agency earns</h2>
+          <p>The job pay is for the cleaning work. It goes to the agency or the assigned staff.</p>
+          <p>The hub does not take a cut of that job total.</p>
+          <p>Joining stays free. The <Link href="/fees">fees page</Link> has the full note.</p>
+        </article>
+      </section>
+
+      <section className="card stack">
+        <h2>How to start</h2>
+        <ol className="steps">
+          <li>Register the business or the cleaning agency with a real work email and a UK address.</li>
+          <li>Confirm the email, then set a password.</li>
+          <li>A business can post a job. An agency can see nearby jobs and public cleaning contracts.</li>
+        </ol>
+        <p className="muted">There is no extra approval step after signup.</p>
       </section>
 
       <section className="card stack">
@@ -154,6 +195,20 @@ export default function HomePage() {
           <Link href="/fees">Read the fees</Link>
           {' · '}
           <Link href="/terms">Read the terms and conditions</Link>
+          {' · '}
+          <Link href="/privacy">Read the privacy note</Link>
+        </p>
+      </section>
+
+      <section className="card stack">
+        <h2>Privacy</h2>
+        <p>We keep the account, job, contract, payment, and bank details needed to run a booking.</p>
+        <p>We do not sell that data.</p>
+        <p>Map pictures and job alerts stay off until you allow them in cookie settings.</p>
+        <p>
+          <Link href="/privacy">Read the privacy page</Link>
+          {' · '}
+          <Link href="/cookies">Read the cookie list</Link>
         </p>
       </section>
 

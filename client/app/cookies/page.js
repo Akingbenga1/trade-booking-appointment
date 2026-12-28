@@ -33,7 +33,7 @@ export default function CookiesPage() {
         <h2>Change your choice</h2>
         <p>Use Cookie settings in the footer, or the banner when it is open. You can change the choice later.</p>
         <p>
-          The <Link href="/terms">terms and conditions</Link> explain the wider use of the service.
+          The <Link href="/privacy">privacy page</Link> and the <Link href="/terms">terms and conditions</Link> explain the wider use of the service.
         </p>
       </article>
       <SiteFooter />
