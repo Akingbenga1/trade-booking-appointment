@@ -32,12 +32,25 @@ export default function PrivacyPage() {
         <h2>How long we keep it</h2>
         <p>We keep account and job records while the account is open and the booking needs a record.</p>
         <p>You can ask us to close an account by writing from the email on that account.</p>
+        <h2>Your rights</h2>
+        <p>You can ask to see the data we keep on your account.</p>
+        <p>You can ask us to correct it if it is wrong.</p>
+        <p>You can ask us to close the account and delete data we no longer need for a booking record.</p>
+        <p>Write from the email on the account. We reply to that address.</p>
+        <p>
+          You can also complain to the Information Commissioner’s Office (ICO) at{' '}
+          <a href="https://ico.org.uk" rel="noreferrer">
+            ico.org.uk
+          </a>
+          .
+        </p>
         <h2>Cookies</h2>
         <p>
           Essential storage keeps you signed in and remembers your cookie choice. The <Link href="/cookies">cookie list</Link> has the detail.
         </p>
         <p>
-          The <Link href="/terms">terms and conditions</Link> explain the wider use of the service.
+          The <Link href="/terms">terms and conditions</Link> explain the wider use of the service. See also{' '}
+          <Link href="/refunds">refunds</Link> and <Link href="/insurance">insurance and checks</Link>.
         </p>
       </article>
       <SiteFooter />

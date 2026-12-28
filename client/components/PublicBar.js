@@ -17,6 +17,8 @@ export default function PublicBar({ title, subtitle }) {
         <Link href="/fees">Fees</Link>
         <Link href="/terms">Terms</Link>
         <Link href="/privacy">Privacy</Link>
+        <Link href="/refunds">Refunds</Link>
+        <Link href="/insurance">Insurance</Link>
         <Link href="/login">Sign in</Link>
       </div>
     </div>

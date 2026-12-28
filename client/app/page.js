@@ -37,6 +37,8 @@ export default function HomePage() {
           <Link href="/fees">Fees</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/privacy">Privacy</Link>
+          <Link href="/refunds">Refunds</Link>
+          <Link href="/insurance">Insurance</Link>
           {accountHref ? <Link href={accountHref}>Open your account</Link> : <Link href="/login">Sign in</Link>}
         </div>
       </header>
@@ -197,6 +199,10 @@ export default function HomePage() {
           <Link href="/terms">Read the terms and conditions</Link>
           {' · '}
           <Link href="/privacy">Read the privacy note</Link>
+          {' · '}
+          <Link href="/refunds">Read the refunds note</Link>
+          {' · '}
+          <Link href="/insurance">Read insurance and checks</Link>
         </p>
       </section>
 
@@ -207,6 +213,10 @@ export default function HomePage() {
         <p>Map pictures and job alerts stay off until you allow them in cookie settings.</p>
         <p>
           <Link href="/privacy">Read the privacy page</Link>
+          {' · '}
+          <Link href="/refunds">Read the refunds note</Link>
+          {' · '}
+          <Link href="/insurance">Read insurance and checks</Link>
           {' · '}
           <Link href="/cookies">Read the cookie list</Link>
         </p>

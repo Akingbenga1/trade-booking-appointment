@@ -36,6 +36,11 @@ export default function FeesPage() {
         <p>
           Card payments are processed by Stripe. Any card charge from the payment provider is separate from the job total shown in this app.
         </p>
+        <h2>Refunds</h2>
+        <p>The app has no refund button. A paid job cannot be cancelled in the app.</p>
+        <p>
+          The <Link href="/refunds">refunds page</Link> has the full note, including unfinished card checkout and bank transfer.
+        </p>
       </article>
       <SiteFooter />
     </div>
