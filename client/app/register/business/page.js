@@ -118,14 +118,14 @@ export default function BusinessRegisterPage() {
           </button>
         </form>
         <p className="muted">
-          Already have an account? <Link href="/">Sign in</Link>
+          Already have an account? <Link href="/login">Sign in</Link>
         </p>
         <button
           className="secondary"
           type="button"
           onClick={() => {
             clearSession();
-            router.push('/');
+            router.push('/login');
           }}
         >
           Back to sign in

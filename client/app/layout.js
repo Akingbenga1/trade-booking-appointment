@@ -1,14 +1,18 @@
 import './globals.css';
+import CookieBanner from '../components/CookieBanner';
 
 export const metadata = {
-  title: 'Trade Booking — Cleaning Hub',
-  description: 'Central cleaning booking appointment hub',
+  title: 'Cleaning Booking Hub',
+  description: 'For businesses that need cleaning, and the agencies that do the work.',
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {children}
+        <CookieBanner />
+      </body>
     </html>
   );
 }

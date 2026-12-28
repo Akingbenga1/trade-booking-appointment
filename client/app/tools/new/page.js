@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import PublicBar from '../../../components/PublicBar';
+import SiteFooter from '../../../components/SiteFooter';
 import { api } from '../../../lib/api';
 
 export default function NewToolPage() {
@@ -100,6 +101,7 @@ export default function NewToolPage() {
           {loading ? 'Saving…' : 'Add to the list'}
         </button>
       </form>
+      <SiteFooter />
     </div>
   );
 }

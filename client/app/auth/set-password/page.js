@@ -23,11 +23,11 @@ export default function SetPasswordPage() {
   useEffect(() => {
     const user = getStoredUser();
     if (!user) {
-      router.replace('/');
+      router.replace('/login');
       return;
     }
     if (!['business', 'cleaning_agency'].includes(user.role)) {
-      router.replace('/');
+      router.replace('/login');
       return;
     }
     if (!user.mustSetPassword) {

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { readConsent, subscribeConsent } from '../lib/cookieConsent';
 import 'leaflet/dist/leaflet.css';
 
 /**
@@ -9,13 +10,22 @@ import 'leaflet/dist/leaflet.css';
 export default function JobMap({ address, latitude, longitude, height = 200 }) {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
+  const [mapsAllowed, setMapsAllowed] = useState(false);
+
+  useEffect(() => {
+    function sync() {
+      setMapsAllowed(readConsent().maps);
+    }
+    sync();
+    return subscribeConsent(sync);
+  }, []);
 
   const lat = Number(latitude);
   const lng = Number(longitude);
   const ready = Number.isFinite(lat) && Number.isFinite(lng);
 
   useEffect(() => {
-    if (!ready || !mapRef.current) return undefined;
+    if (!ready || !mapsAllowed || !mapRef.current) return undefined;
     let cancelled = false;
 
     (async () => {
@@ -57,7 +67,7 @@ export default function JobMap({ address, latitude, longitude, height = 200 }) {
         mapInstance.current = null;
       }
     };
-  }, [lat, lng, address, ready]);
+  }, [lat, lng, address, ready, mapsAllowed]);
 
   if (!ready) {
     return <p className="muted">Map unavailable for this job.</p>;
@@ -66,7 +76,11 @@ export default function JobMap({ address, latitude, longitude, height = 200 }) {
   return (
     <div className="stack">
       {address ? <div className="muted">{address}</div> : null}
-      <div className="map-frame" ref={mapRef} style={{ height }} />
+      {mapsAllowed ? (
+        <div className="map-frame" ref={mapRef} style={{ height }} />
+      ) : (
+        <p className="muted">Map pictures stay off until you allow maps in cookie settings.</p>
+      )}
     </div>
   );
 }

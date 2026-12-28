@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import PublicBar from '../../components/PublicBar';
+import SiteFooter from '../../components/SiteFooter';
 import { StatusBadge } from '../../components/ui';
 import { formatScheduleRange } from '../../components/DateTimeRangePicker';
 import FilterBar, { matchesQuery } from '../../components/FilterBar';
@@ -99,6 +100,7 @@ export default function PublicJobsPage() {
           );
         })}
       </div>
+      <SiteFooter />
     </div>
   );
 }
